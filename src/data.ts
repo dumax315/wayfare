@@ -38,7 +38,32 @@ const norm = (s: string) =>
     .trim()
     .toLowerCase()
 let rows: { p: Place; n: string; detail: string }[] = []
-const airports = new Map<string, Place>()
+// The population-based index omits small villages, stations and trail landmarks.
+// Use representative points for areas and long trail sections.
+const regionalPlaces: Place[] = [
+  ['Alishan', 'TW', 23.51, 120.8044],
+  ['Aridagawa', 'JP', 34.057, 135.216],
+  ['Chautauqua', 'US', 42.2095, -79.4668, 'NY'],
+  ['Chiayi HSR', 'TW', 23.4595, 120.3233],
+  ['Chikatsuyu', 'JP', 33.8144, 135.6057],
+  ['Doyukawabashi', 'JP', 33.832, 135.66],
+  ['Fanlu', 'TW', 23.4638, 120.5679],
+  ['Hosshinmon-ōji', 'JP', 33.8618, 135.7206],
+  ['Kii-Katsuura', 'JP', 33.628, 135.9414],
+  ['Kii-Tanabe', 'JP', 33.7336, 135.3837],
+  ['Koguchi', 'JP', 33.7666, 135.8586],
+  ['Kumano Hongū Taisha', 'JP', 33.84, 135.774],
+  ['Kurisugawa', 'JP', 33.7833, 135.5167],
+  ['Nachi', 'JP', 33.6689, 135.8908],
+  ['Ogumotori-goe Pass', 'JP', 33.722, 135.842],
+  ['Shimizu-Ura', 'JP', 34.142, 135.1935],
+  ['Shin-Osaka', 'JP', 34.7334, 135.5002],
+  ['Takahara', 'JP', 33.791, 135.514],
+  ['Takijiri', 'JP', 33.7755, 135.5037],
+  ['Tennōji', 'JP', 34.6473, 135.5153],
+  ['Yuasa', 'JP', 34.0322, 135.1802],
+  ['Yunomine Onsen', 'JP', 33.8288, 135.7578],
+]
 const aliases: Record<string, string> = {
   nyc: 'new york',
   'new york city': 'new york',
@@ -58,13 +83,14 @@ const aliases: Record<string, string> = {
   copenhagen: 'kobenhavn',
   kyoto: 'kyoto',
   beijing: 'beijing',
+  chiayi: 'chiayi city',
+  ogumotorigoe: 'ogumotorigoe pass',
 }
 export async function loadPlaces() {
   const response = await fetch('./places.json')
   if (!response.ok) throw Error('Place list unavailable')
   const places: Place[] = await response.json()
-  rows = [...sample.map((s) => s.place), ...places].map((p) => {
-    if (p[5]) airports.set(p[5], p)
+  rows = [...sample.map((s) => s.place), ...places, ...regionalPlaces].map((p) => {
     return { p, n: norm(p[0]), detail: norm(p[6] || '') }
   })
 }
@@ -79,14 +105,14 @@ export function search(raw: string, exact = false): Place[] {
     .map((x) => x.trim())
   if (!q) return []
   const code = q.toUpperCase()
-  const airport = airports.get(code)
   const hits: [number, Place][] = []
-  if (airport && !filters.length) hits.push([raw.trim() === code ? -2 : 0, airport])
   for (const { p, n, detail } of rows) {
     const match = n === q || n === aliases[q]
     const air = p[5]
+    const airportMatch = air === code
     const prefix = air?.startsWith(code)
     if (
+      !airportMatch &&
       !match &&
       (exact ||
         (!n.startsWith(q) && !prefix && !(q.length > 2 && (detail.includes(q) || n.includes(q)))))
@@ -103,10 +129,12 @@ export function search(raw: string, exact = false): Place[] {
       )
     )
       continue
-    hits.push([
-      match ? (air ? 2 : n === q ? 0 : 1) : prefix ? 3 : n.startsWith(q) ? (air ? 5 : 4) : 6,
-      p,
-    ])
+    let score = 6
+    if (airportMatch) score = -1
+    else if (match) score = air ? 2 : n === q ? 0 : 1
+    else if (prefix) score = 3
+    else if (n.startsWith(q)) score = air ? 5 : 4
+    hits.push([score, p])
   }
   hits.sort((a, b) => a[0] - b[0])
   const result: Place[] = []
@@ -128,7 +156,7 @@ export const prompt = `Turn my travel notes below into an itinerary for Wayfare.
 Use this format on every line:
 YYYY-MM-DD | City, two-letter country code | Travel mode
 
-Use Start for the first line. Each subsequent mode is how I arrived from the previous stop. Choose Flight, Train, Drive, Hike, Ferry, Bus or Bike. Use a three-letter IATA airport code instead of a city if I give a specific airport. If a date is unknown, leave that field empty and keep both pipes. Include the return home if specified. Omit accommodation names, street addresses, booking numbers and personal details. For a place outside the city index, use Name @ latitude,longitude with decimal coordinates I provide.
+Use Start for the first line. Each subsequent mode is how I arrived from the previous stop. Choose Flight, Train, Drive, Hike, Ferry, Bus or Bike. If I give a specific airport, use its three-letter IATA code, optionally followed by the country code (for example JFK, US). If a date is unknown, leave that field empty and keep both pipes. Include the return home if specified. Omit accommodation names, street addresses, booking numbers and personal details. For a place outside the city index, use Name @ latitude,longitude with decimal coordinates I provide.
 
 Example output:
 ${exampleText}
@@ -150,7 +178,10 @@ export function parse(text: string): Stop[] {
   if (text.length > 24000) throw Error('Use fewer than 24,000 characters.')
   const parts = text
     .replace(/^(?:```[^\n]*)$/gm, '')
-    .split(/\r?\n|→|->/)
+    // Pasted Markdown may escape pipes and use backslashes for hard line breaks.
+    .replace(/\\+(?=\|)/g, '')
+    .replace(/\\+[ \t]*(?=\r?$)/gm, '')
+    .split(/\r\n?|\n|→|->/)
     .map((x) => x.trim())
     .filter(Boolean)
   if (parts.length < 2 || parts.length > limit)

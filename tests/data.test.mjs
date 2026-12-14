@@ -40,3 +40,29 @@ test('malformed input fails explicitly', () => {
     ),
   )
 })
+
+test('qualified IATA codes respect country filters in search and import', () => {
+  assert.equal(search('jfk, us', true)[0][5], 'JFK')
+  assert.equal(search('LHR, GB')[0][5], 'LHR')
+  assert.equal(search('JFK, FR', true).length, 0)
+  assert.throws(() => parse('JFK, FR → LHR, GB'), /Stop 1/)
+})
+
+test('Markdown escapes and omitted dates preserve the itinerary', () => {
+  const lines = ['2025-06-10 | JFK, US | Start', '| LHR, GB | Flight', '| Paris, FR | Train']
+  const expected = parse(lines.join('\n'))
+  const escaped = lines.map((line) => line.replaceAll('|', '\\|')).join('\\  \r\n') + '\\'
+  assert.deepEqual(parse(escaped), expected)
+  assert.deepEqual(
+    expected.map((s) => s.date),
+    ['2025-06-10', '', ''],
+  )
+  assert.deepEqual(parse(toText(expected)), expected)
+  assert.throws(() => parse('London\n2025-02-30 | Paris, FR | Train\\'), /Stop 2/)
+})
+
+test('regional landmarks match accented and plain text spellings', () => {
+  assert.equal(search('Kumano Hongu Taisha, JP', true)[0][0], 'Kumano Hongū Taisha')
+  assert.equal(search('Chiayi, TW', true)[0][0], 'Chiayi City')
+  assert.equal(search('Chiayi HSR, TW', true)[0][0], 'Chiayi HSR')
+})
