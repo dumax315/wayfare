@@ -709,3 +709,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Regional points include simplified station locations from MLIT Japan, National Land Numerical Information railway data N02-23 (CC BY 4.0).
+https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html
+https://creativecommons.org/licenses/by/4.0/
+Additional place references from GeoNames and © OpenStreetMap contributors (ODbL, https://www.openstreetmap.org/copyright).
+Trail context from the Tanabe City Kumano Tourism Bureau, https://www.tb-kumano.jp/en/kumano-kodo/
