@@ -1,7 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { planZoom, localZoom, radius, tileKey, regionAt, regions } from '../src/framing.ts'
+import {
+  planZoom,
+  localZoom,
+  radius,
+  tileKey,
+  regionAt,
+  regions,
+  bayWide,
+  sfAerial,
+  covers,
+} from '../src/framing.ts'
 
 test('a short hike fills a local frame while long flights keep their globe view', () => {
   const span = radius / (0.459 * localZoom(2))
@@ -68,5 +78,30 @@ test('all terrain grids are present at their expected sizes', () => {
     if (typeof key === 'number')
       assert.deepEqual([img.readUInt32BE(16), img.readUInt32BE(20)], [2280, 2280])
   }
-  for (const { key } of regions) assert.equal(read(key + '.jpg').readUInt16BE(0), 0xffd8)
+  for (const { photo } of regions)
+    if (photo.endsWith('.jpg')) assert.equal(read(photo).readUInt16BE(0), 0xffd8)
+  for (const name of ['bay.webp', 'bay-wide.webp', 'sf.webp']) {
+    assert.equal(read(name).toString('ascii', 8, 12), 'WEBP')
+  }
+  assert.ok(read('bay-wide.webp').length < 1_000_000)
+  assert.equal(read('bay.png').readUInt32BE(16), 3024)
+})
+
+test('the Bay Area mosaic extends past the tilted view in portrait and landscape', () => {
+  const bay = regionAt(37.76, -122.42)
+  assert.equal(bay.key, 'bay')
+  assert.ok(covers(sfAerial, 37.77, -122.39))
+  assert.ok(!covers(sfAerial, 37.62, -122.38))
+  assert.ok(covers(bay, 37.83, -122.28))
+  // Including the far horizon in wide mode and the outer blend margin.
+  for (const [lat, lon] of [
+    [39, -122.4],
+    [36.76, -122.4],
+    [37.7, -123.35],
+    [37.7, -121.31],
+  ]) {
+    assert.equal(regionAt(lat, lon, 0), bay)
+    assert.ok(covers(bayWide, lat, lon, -0.08))
+  }
+  assert.equal(regionAt(34.05, -118.24), undefined)
 })

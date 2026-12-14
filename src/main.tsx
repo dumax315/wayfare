@@ -877,8 +877,8 @@ function App() {
             Your edits are stored in this browser. Wayfare does not upload your route or video.
           </p>
           <small>
-            Imagery by NASA Earth Observatory and modified Copernicus Sentinel data (2026). Terrain from
-            NOAA ETOPO and Mapzen.{' '}
+            Imagery by NASA Earth Observatory, USDA and USGS The National Map, with modified Copernicus
+            Sentinel data (2026). Terrain from NOAA ETOPO and Mapzen.{' '}
             <a href="./notices.txt" target="_blank" rel="noreferrer">
               Credits
             </a>

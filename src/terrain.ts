@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { ease, radius, regions, regionAt, tileKey } from './framing'
+import { bayWide, sfAerial, covers, ease, radius, regions, regionAt, tileKey } from './framing'
 import type { Stop } from './data'
 
 type Grid = {
@@ -9,12 +9,20 @@ type Grid = {
   map: T.DataTexture
   bounds: T.Vector4
   photo?: T.Texture
+  wide?: T.Texture
+  aerial?: T.Texture
 }
 const degrees = 180 / Math.PI
 const base = './terrain/'
 
+async function imagery(file: string) {
+  const photo = await new T.TextureLoader().loadAsync(base + file)
+  photo.flipY = false
+  photo.anisotropy = 2
+  return photo
+}
 async function fetchGrid(key: string): Promise<Grid> {
-  const region = ['kii', 'alishan'].includes(key)
+  const region = regions.find((r) => r.key === key)
   const image = new Image()
   image.src = base + key + '.png'
   await image.decode()
@@ -38,10 +46,11 @@ async function fetchGrid(key: string): Promise<Grid> {
     bounds.set(-184 + (+key % 12) * 30, 94 - Math.floor(+key / 12) * 30, 38, 38)
   let photo: T.Texture | undefined
   if (region) {
-    photo = await new T.TextureLoader().loadAsync(base + key + '.jpg')
-    photo.flipY = false
+    bounds.set(region.left, region.top, region.width, region.height)
+    photo = await imagery(region.photo).catch(() => undefined)
   }
-  return { samples, width, height, map, bounds, photo }
+  const wide = key === 'bay' ? await imagery('bay-wide.webp').catch(() => undefined) : undefined
+  return { samples, width, height, map, bounds, photo, wide }
 }
 
 // Keep CPU projection of pins and paths synchronized with the vertex shader.
@@ -77,7 +86,11 @@ varying vec3 ground, terrainNormal;
 varying vec2 ll;
 const float deg=57.295779513;
 vec2 coords(vec2 loc,vec4 bounds){
-  return vec2(mod(loc.x-bounds.x+720.,360.),bounds.y-loc.y)/bounds.zw;
+  // Preserve sub-street precision near the center of a close-up.
+  float x=loc.x-bounds.x;
+  if(x<0.) x+=360.;
+  if(x>=360.) x-=360.;
+  return vec2(x,bounds.y-loc.y)/bounds.zw;
 }
 float fade(vec2 uv){
   return smoothstep(0.,1./12.,min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y)));
@@ -117,12 +130,17 @@ void main(){
   gl_Position=vec4(xy.x/extent.x,(xy.y*ct+z*st)/extent.y,-depth/depthScale,1.-perspective*depth);
   // Interpolate a continuous longitude even when crossing the date line.
   float center=atan(front.x,front.z)*deg;
-  ll.x=center+mod(ll.x-center+540.,360.)-180.;
+  if(ll.x-center>180.) ll.x-=360.;
+  if(ll.x-center< -180.) ll.x+=360.;
 }`
 const fragmentShader =
   common +
   `
-uniform sampler2D earth,detail;
+uniform sampler2D earth,detail,aerial,wide;
+uniform vec4 wideBox;
+uniform bool hasWide,hasDetail;
+uniform vec4 aerialBox;
+uniform float aerialMix;
 uniform float blend;
 void main(){
   vec2 uv=vec2(ll.x/360.+.5,ll.y/180.+.5);
@@ -130,10 +148,28 @@ void main(){
   float water=smoothstep(.015,.13,tex.b-tex.r);
   vec3 col=pow(tex,vec3(.88))*vec3(1.16,1.19,1.08);
   col=mix(col,col*vec3(.38,.9,1.06)+vec3(.005,.060,.115),water);
+  // The oblique portrait view reaches well beyond the central DEM.
+  // A lighter outer mosaic covers the far shore without stretching the city.
+  if(hasWide){
+    vec2 outerUV=coords(ll,wideBox);
+    vec3 outerTex=texture2D(wide,clamp(outerUV,0.,1.)).rgb;
+    float edge=min(min(outerUV.x,outerUV.y),min(1.-outerUV.x,1.-outerUV.y));
+    col=mix(col,pow(outerTex,vec3(.87))*vec3(1.04,1.08,1.12),smoothstep(0.,.026,edge)*blend);
+  }
   vec2 r=coords(ll,regionBox);
-  float regional=regionBox.z<360.?fade(r):0.;
+  float regional=hasDetail?fade(r):0.;
   vec3 closer=texture2D(detail,clamp(r,0.,1.)).rgb;
-  col=mix(col,pow(closer,vec3(.83))*vec3(1.12,1.14,1.06),regional*blend);
+  vec3 regionalColor=hasWide?pow(closer,vec3(.87))*vec3(1.04,1.08,1.12):pow(closer,vec3(.83))*vec3(1.12,1.14,1.06);
+  col=mix(col,regionalColor,regional*blend);
+  // Fade across both the edge of the aerial footprint and zoom levels.
+  if(aerialMix>0.){
+    vec2 a=coords(ll,aerialBox);
+    vec3 ortho=texture2D(aerial,clamp(a,0.,1.)).rgb;
+    vec3 graded=pow(ortho,vec3(.98))*vec3(1.04,1.06,1.10);
+    // Prefer the seamless satellite mosaic over flight strips on open water.
+    float land=smoothstep(0.,.013,texture2D(regionDEM,r).r);
+    col=mix(col,graded,fade(a)*aerialMix*land);
+  }
   vec3 normal=normalize(terrainNormal);
   float slope=dot(normal,normalize(vec3(-.65,.56,.69)));
   float illum=clamp(.48+.94*slope,.38,1.43);
@@ -154,6 +190,13 @@ export function makeTerrain(earth: T.Texture) {
     tileDEM: { value: earth },
     regionDEM: { value: earth },
     detail: { value: earth },
+    aerial: { value: earth },
+    wide: { value: earth },
+    hasWide: { value: false },
+    hasDetail: { value: false },
+    wideBox: { value: new T.Vector4(bayWide.left, bayWide.top, bayWide.width, bayWide.height) },
+    aerialBox: { value: new T.Vector4(sfAerial.left, sfAerial.top, sfAerial.width, sfAerial.height) },
+    aerialMix: { value: 0 },
     tileBox: { value: new T.Vector4() },
     regionBox: { value: new T.Vector4() },
     east: { value: new T.Vector3() },
@@ -175,6 +218,8 @@ export function makeTerrain(earth: T.Texture) {
   function release(g: Grid) {
     g.map.dispose()
     g.photo?.dispose()
+    g.aerial?.dispose()
+    g.wide?.dispose()
   }
   function load(key: string) {
     if (grids.has(key)) return
@@ -185,12 +230,8 @@ export function makeTerrain(earth: T.Texture) {
             release(g)
             return
           }
-          if (key === 'kii' || key === 'alishan') {
-            const b = regions.find((r) => r.key === key)!
-            g.bounds.set(b.left, b.top, b.width, b.height)
-          }
           grids.set(key, g)
-          if (grids.size > 11) {
+          if (grids.size > 9 + regions.length) {
             const first = [...grids.keys()].find((k) => /^\d+$/.test(k))!
             release(grids.get(first)!)
             grids.delete(first)
@@ -206,21 +247,41 @@ export function makeTerrain(earth: T.Texture) {
   }
   async function prepare(stops: Stop[], lengths: number[]) {
     const keys = new Set<string>()
-    const regions = new Set<string>()
+    const nearby = new Set<string>()
+    let downtown = false
     for (let i = 0; i < lengths.length; i++) {
       if (lengths[i] > 900) continue
       for (const {
         place: [, , lat, lon],
       } of stops.slice(i, i + 2)) {
         const reg = regionAt(lat, lon)
-        if (reg) regions.add(reg.key)
+        // Long crossings cannot reach the resolution of the Bay Area layers.
+        if (reg && (reg.key !== 'bay' || (lengths[i] < 240 && covers(bayWide, lat, lon))))
+          nearby.add(reg.key)
+        if (lengths[i] < 24 && covers(sfAerial, lat, lon, 0.05)) downtown = true
         if (keys.size < 8) keys.add(tileKey(lat, lon))
       }
     }
     if (!keys.size) return
-    const jobs = ['world', ...regions, ...keys]
+    const jobs = ['world', ...nearby, ...keys]
     // Decode only two grids at once to bound transient memory on phones.
     for (let i = 0; i < jobs.length; i += 2) await Promise.all(jobs.slice(i, i + 2).map(load))
+    const bay = grids.get('bay')
+    if (bay && downtown && !bay.aerial) {
+      if (!pending.has('sf')) {
+        pending.set(
+          'sf',
+          imagery('sf.webp')
+            .then((photo) => {
+              if (disposed) return photo.dispose()
+              bay.aerial = photo
+            })
+            .catch(() => console.warn('Aerial imagery unavailable'))
+            .finally(() => pending.delete('sf')),
+        )
+      }
+      await pending.get('sf')
+    }
   }
   function render(
     gl: T.WebGLRenderer,
@@ -240,7 +301,8 @@ export function makeTerrain(earth: T.Texture) {
     const tile = grids.get(tileKey(lat, lon)) || world
     // Keep detailed imagery bound until its entire footprint has left the
     // tilted frame. Dropping it at the center boundary causes a visible flash.
-    const local = grids.get(regionAt(lat, lon, Math.max(0.6, long * degrees * 2.7))?.key || '') || world
+    const visibleRegion = regionAt(lat, lon, Math.max(0.6, long * degrees * 2.7))
+    const local = grids.get(visibleRegion?.key || '') || world
     const elevation = (x: number, y: number) => {
       let a = heightAt(world, x, y)
       if (tile !== world) a = heightAt(tile, x, y, a)
@@ -271,6 +333,11 @@ export function makeTerrain(earth: T.Texture) {
     u.tileBox.value.copy(tile.bounds)
     u.regionBox.value.copy(local.bounds)
     u.detail.value = local.photo || earth
+    u.hasWide.value = !!local.wide
+    u.hasDetail.value = !!local.photo
+    u.wide.value = local.wide || earth
+    u.aerial.value = local.aerial || earth
+    u.aerialMix.value = local.aerial ? ease((32 - span) / 19) : 0
     u.strength.value = strength
     u.tilt.value = tilt
     u.datum.value = datum

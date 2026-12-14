@@ -388,6 +388,7 @@ export async function createRenderer() {
     }
     const projected = points.map((p) => project(p))
     const labels: { x: number; y: number; dx: number; dy: number }[] = []
+    const shown = new Set<string>()
     const order = Array.from(points.keys()).reverse()
     if (!overview) order.sort((a, b) => Math.abs(a - index - 1) - Math.abs(b - index - 1))
     for (const i of order) {
@@ -406,6 +407,9 @@ export async function createRenderer() {
       c.restore()
       if (!config.labels || summary || (!overview && i < index) || labels.length >= 10) continue
       const msg = label(stops[i].place)
+      const place = stops[i].place
+      const id = [msg, place[2], place[3]].join('|')
+      if (shown.has(id)) continue
       const fs = (W < H ? 23 : 18) * scale
       c.font = '700 ' + fs + 'px Inter, sans-serif'
       const dx = Math.min(c.measureText(msg).width / 2, W * 0.18) + 9 * scale,
@@ -429,6 +433,7 @@ export async function createRenderer() {
           )
         )
           continue
+        shown.add(id)
         labels.push({ x: tx, y: ty, dx, dy })
         c.save()
         c.fillStyle = 'rgba(6,16,35,.84)'

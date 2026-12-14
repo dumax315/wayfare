@@ -93,16 +93,29 @@ export function tileKey(lat: number, lon: number) {
   const y = Math.max(0, Math.min(5, Math.floor((90 - lat) / 30)))
   return String(y * 12 + x)
 }
+export const bayWide = { left: -123.48, top: 39.16, width: 2.32, height: 2.56 }
+export const sfAerial = { left: -122.5, top: 37.84, width: 0.16, height: 0.16 }
 export const regions = [
-  { key: 'kii', left: 135.025, top: 34.96, width: 1.125, height: 1.58 },
-  { key: 'alishan', left: 120.11, top: 23.99, width: 0.94, height: 1.35 },
+  {
+    key: 'bay',
+    outer: bayWide,
+    photo: 'bay.webp',
+    left: -122.86,
+    top: 38.12,
+    width: 0.84,
+    height: 0.84,
+  },
+  { key: 'kii', photo: 'kii.jpg', left: 135.025, top: 34.96, width: 1.125, height: 1.58 },
+  { key: 'alishan', photo: 'alishan.jpg', left: 120.11, top: 23.99, width: 0.94, height: 1.35 },
 ]
-export function regionAt(lat: number, lon: number, margin = 0.6) {
-  return regions.find(
-    (r) =>
-      lon >= r.left - margin &&
-      lon <= r.left + r.width + margin &&
-      lat <= r.top + margin &&
-      lat >= r.top - r.height - margin,
+export function covers(r: typeof bayWide, lat: number, lon: number, margin = 0) {
+  return (
+    lon >= r.left - margin &&
+    lon <= r.left + r.width + margin &&
+    lat <= r.top + margin &&
+    lat >= r.top - r.height - margin
   )
+}
+export function regionAt(lat: number, lon: number, margin = 0.6) {
+  return regions.find((r) => covers(r.outer ?? r, lat, lon, margin))
 }
