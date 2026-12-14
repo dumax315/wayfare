@@ -1,5 +1,21 @@
 import * as T from 'three'
-import { bayWide, sfAerial, covers, ease, radius, regions, regionAt, tileKey } from './framing'
+import {
+  type MapLayer,
+  mapAt,
+  overviewMaps,
+  areaMaps,
+  layersFor,
+  imageryWeights,
+  terrainSpan,
+  bayWide,
+  sfAerial,
+  covers,
+  ease,
+  radius,
+  regions,
+  regionAt,
+  tileKey,
+} from './framing'
 import type { Stop } from './data'
 
 type Grid = {
@@ -81,7 +97,7 @@ uniform sampler2D worldDEM, tileDEM, regionDEM;
 uniform vec4 tileBox,regionBox;
 uniform vec3 east,north,front;
 uniform vec2 extent;
-uniform float tilt,strength,datum,depthScale,perspective;
+uniform float tilt,strength,datum,depthScale,perspective,detailWeight;
 varying vec3 ground, terrainNormal;
 varying vec2 ll;
 const float deg=57.295779513;
@@ -107,7 +123,7 @@ float heightKm(vec2 coord){
   vec2 t=coords(coord,tileBox),r=coords(coord,regionBox);
   float alt=meters(worldDEM,vec2(coord.x/360.+.5,.5-coord.y/180.));
   if(tileBox.z<360.) alt=mix(alt,meters(tileDEM,t),fade(t));
-  if(regionBox.z<360.) alt=mix(alt,meters(regionDEM,r),fade(r));
+  if(regionBox.z<360.) alt=mix(alt,meters(regionDEM,r),fade(r)*detailWeight);
   return alt;
 }
 void main(){
@@ -136,18 +152,48 @@ void main(){
 const fragmentShader =
   common +
   `
-uniform sampler2D earth,detail,aerial,wide;
+uniform sampler2D earth,detail,aerial,wide,overviewMap,areaMap;
+uniform vec4 overviewBox,areaBox;
+uniform float overviewWeight,areaWeight;
 uniform vec4 wideBox;
 uniform bool hasWide,hasDetail;
 uniform vec4 aerialBox;
 uniform float aerialMix;
 uniform float blend;
+float feather(vec2 uv,float border){
+  vec2 d=min(uv,1.-uv);
+  return smoothstep(0.,border,d.x)*smoothstep(0.,border,d.y);
+}
+vec3 blueMarble(vec3 tex){
+  float water=smoothstep(.015,.13,tex.b-tex.r);
+  vec3 col=pow(tex,vec3(.88))*vec3(1.16,1.19,1.08);
+  return mix(col,col*vec3(.38,.9,1.06)+vec3(.005,.060,.115),water);
+}
 void main(){
   vec2 uv=vec2(ll.x/360.+.5,ll.y/180.+.5);
   vec3 tex=texture2D(earth,uv).rgb;
-  float water=smoothstep(.015,.13,tex.b-tex.r);
-  vec3 col=pow(tex,vec3(.88))*vec3(1.16,1.19,1.08);
-  col=mix(col,col*vec3(.38,.9,1.06)+vec3(.005,.060,.115),water);
+  vec3 col=blueMarble(tex);
+  // Use the same color transform on global and regional Blue Marble data.
+  // As the camera approaches, match the water to the coastal mosaics.
+  if(overviewWeight>0.){
+    vec2 p=coords(ll,overviewBox);
+    vec3 raw=texture2D(overviewMap,clamp(p,0.,1.)).rgb;
+    vec3 coarse=blueMarble(raw);
+    float water=max(smoothstep(.05,.19,raw.b-raw.r),
+      (1.-smoothstep(.028,.085,raw.g))*smoothstep(.002,.025,raw.b-raw.r));
+    coarse=mix(coarse,vec3(.155,.30,.40),water*areaWeight);
+    col=mix(col,coarse,feather(p,.16)*overviewWeight);
+  }
+  if(areaWeight>0.){
+    vec2 p=coords(ll,areaBox);
+    vec3 area=texture2D(areaMap,clamp(p,0.,1.)).rgb;
+    vec3 color=pow(area,vec3(.83))*vec3(1.12,1.14,1.06);
+    // Bring in fine features before shifting the overall color. A filtered
+    // mip level separates local contrast from regional color differences.
+    vec3 avg=texture2D(areaMap,clamp(p,0.,1.),2.5).rgb;
+    float weight=feather(p,.24)*areaWeight;
+    col=mix(col,color,weight)+(area-avg)*weight*(1.-weight)*1.65;
+  }
   // The oblique portrait view reaches well beyond the central DEM.
   // A lighter outer mosaic covers the far shore without stretching the city.
   if(hasWide){
@@ -157,10 +203,10 @@ void main(){
     col=mix(col,pow(outerTex,vec3(.87))*vec3(1.04,1.08,1.12),smoothstep(0.,.026,edge)*blend);
   }
   vec2 r=coords(ll,regionBox);
-  float regional=hasDetail?fade(r):0.;
+  float regional=hasDetail?feather(r,hasWide?.083:.19):0.;
   vec3 closer=texture2D(detail,clamp(r,0.,1.)).rgb;
   vec3 regionalColor=hasWide?pow(closer,vec3(.87))*vec3(1.04,1.08,1.12):pow(closer,vec3(.83))*vec3(1.12,1.14,1.06);
-  col=mix(col,regionalColor,regional*blend);
+  col=mix(col,regionalColor,regional*(hasWide?blend:detailWeight));
   // Fade across both the edge of the aerial footprint and zoom levels.
   if(aerialMix>0.){
     vec2 a=coords(ll,aerialBox);
@@ -178,8 +224,10 @@ void main(){
   gl_FragColor=vec4(mix(col,lit,blend),1.);
 }`
 
-export function makeTerrain(earth: T.Texture) {
+export function makeTerrain(earth: T.Texture, gl: T.WebGLRenderer) {
   const grids = new Map<string, Grid>()
+  const images = new Map<string, T.Texture>()
+  let needed = new Set<string>()
   const pending = new Map<string, Promise<void>>()
   const scene = new T.Scene()
   const camera = new T.Camera()
@@ -189,6 +237,13 @@ export function makeTerrain(earth: T.Texture) {
     worldDEM: { value: earth },
     tileDEM: { value: earth },
     regionDEM: { value: earth },
+    overviewMap: { value: earth },
+    areaMap: { value: earth },
+    overviewBox: { value: new T.Vector4() },
+    areaBox: { value: new T.Vector4() },
+    overviewWeight: { value: 0 },
+    areaWeight: { value: 0 },
+    detailWeight: { value: 0 },
     detail: { value: earth },
     aerial: { value: earth },
     wide: { value: earth },
@@ -230,6 +285,10 @@ export function makeTerrain(earth: T.Texture) {
             release(g)
             return
           }
+          // Upload before playback so the first close-up does not stall.
+          gl.initTexture(g.map)
+          if (g.photo) gl.initTexture(g.photo)
+          if (g.wide) gl.initTexture(g.wide)
           grids.set(key, g)
           if (grids.size > 9 + regions.length) {
             const first = [...grids.keys()].find((k) => /^\d+$/.test(k))!
@@ -244,6 +303,25 @@ export function makeTerrain(earth: T.Texture) {
       pending.set(key, task)
     }
     return pending.get(key)
+  }
+  function loadImage(file: string) {
+    if (!needed.has(file) || images.has(file)) return
+    if (!pending.has(file)) {
+      pending.set(
+        file,
+        imagery(file)
+          .then((t) => {
+            if (disposed || !needed.has(file)) t.dispose()
+            else {
+              gl.initTexture(t)
+              images.set(file, t)
+            }
+          })
+          .catch(() => console.warn('Regional imagery unavailable', file))
+          .finally(() => pending.delete(file)),
+      )
+    }
+    return pending.get(file)
   }
   async function prepare(stops: Stop[], lengths: number[]) {
     const keys = new Set<string>()
@@ -262,10 +340,27 @@ export function makeTerrain(earth: T.Texture) {
         if (keys.size < 8) keys.add(tileKey(lat, lon))
       }
     }
+    const layers = layersFor(
+      stops.map(({ place }) => [place[2], place[3]]),
+      lengths,
+    )
+    needed = new Set(layers.map((l) => l.file))
+    for (const [file, image] of images)
+      if (!needed.has(file)) {
+        image.dispose()
+        images.delete(file)
+      }
     if (!keys.size) return
-    const jobs = ['world', ...nearby, ...keys]
+    const jobs = [
+      ...['world', ...nearby, ...keys].map((key) => () => load(key)),
+      ...layers.map(
+        ({ file }) =>
+          () =>
+            loadImage(file),
+      ),
+    ]
     // Decode only two grids at once to bound transient memory on phones.
-    for (let i = 0; i < jobs.length; i += 2) await Promise.all(jobs.slice(i, i + 2).map(load))
+    for (let i = 0; i < jobs.length; i += 2) await Promise.all(jobs.slice(i, i + 2).map((run) => run()))
     const bay = grids.get('bay')
     if (bay && downtown && !bay.aerial) {
       if (!pending.has('sf')) {
@@ -274,6 +369,7 @@ export function makeTerrain(earth: T.Texture) {
           imagery('sf.webp')
             .then((photo) => {
               if (disposed) return photo.dispose()
+              gl.initTexture(photo)
               bay.aerial = photo
             })
             .catch(() => console.warn('Aerial imagery unavailable'))
@@ -284,7 +380,6 @@ export function makeTerrain(earth: T.Texture) {
     }
   }
   function render(
-    gl: T.WebGLRenderer,
     front: T.Vector3,
     east: T.Vector3,
     north: T.Vector3,
@@ -297,16 +392,18 @@ export function makeTerrain(earth: T.Texture) {
     const short = Math.min(extent.x, extent.y),
       long = Math.max(extent.x, extent.y)
     const span = short * 2 * radius
-    if (!world || span >= 1650) return null
+    if (!world || span >= terrainSpan) return null
     const tile = grids.get(tileKey(lat, lon)) || world
     // Keep detailed imagery bound until its entire footprint has left the
     // tilted frame. Dropping it at the center boundary causes a visible flash.
     const visibleRegion = regionAt(lat, lon, Math.max(0.6, long * degrees * 2.7))
     const local = grids.get(visibleRegion?.key || '') || world
+    const weights = imageryWeights(span)
+    const relief = local.wide ? 1 : weights.detail
     const elevation = (x: number, y: number) => {
       let a = heightAt(world, x, y)
       if (tile !== world) a = heightAt(tile, x, y, a)
-      if (local !== world) a = heightAt(local, x, y, a)
+      if (local !== world && relief > 0) a += (heightAt(local, x, y, a) - a) * relief
       return a
     }
     const blend = ease(Math.log(1650 / span) / Math.log(1650 / 145))
@@ -332,6 +429,19 @@ export function makeTerrain(earth: T.Texture) {
     u.regionDEM.value = local.map
     u.tileBox.value.copy(tile.bounds)
     u.regionBox.value.copy(local.bounds)
+    function bind(layers: MapLayer[], padding: number, box: T.Vector4, texture: { value: T.Texture }) {
+      const match = mapAt(layers, lat, lon, padding)
+      const photo = match && images.get(match.layer.file)
+      texture.value = photo || earth
+      if (!match || !photo) return 0
+      const { left, top, width, height } = match.layer
+      box.set(left, top, width, height)
+      return match.opacity
+    }
+    u.overviewWeight.value =
+      bind(overviewMaps, 14, u.overviewBox.value, u.overviewMap) * weights.overview
+    u.areaWeight.value = bind(areaMaps, 4.5, u.areaBox.value, u.areaMap) * weights.area
+    u.detailWeight.value = relief
     u.detail.value = local.photo || earth
     u.hasWide.value = !!local.wide
     u.hasDetail.value = !!local.photo
@@ -366,6 +476,8 @@ export function makeTerrain(earth: T.Texture) {
     render,
     dispose() {
       disposed = true
+      images.forEach((t) => t.dispose())
+      images.clear()
       grids.forEach(release)
       grids.clear()
       geo.dispose()

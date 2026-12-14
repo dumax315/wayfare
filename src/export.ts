@@ -8,6 +8,7 @@ import {
 } from 'mediabunny'
 import { aspect, type Config, type Renderer, itinerary } from './globe'
 import type { Stop } from './data'
+import { worldCoverCredit, layersFor, areaMaps } from './framing'
 
 export async function renderMovie(
   renderer: Renderer,
@@ -17,7 +18,7 @@ export async function renderMovie(
   signal: AbortSignal,
   update: (p: number) => void,
 ) {
-  const route = itinerary(stops,config),
+  const route = itinerary(stops, config),
     canvas = document.createElement('canvas')
   const wide = aspect(config) > 1,
     long = quality === 1080 ? 1920 : 1280
@@ -41,6 +42,17 @@ export async function renderMovie(
     format: mp4 ? new Mp4OutputFormat() : new WebMOutputFormat(),
     target: new BufferTarget(),
   })
+  const maps = layersFor(
+    stops.map(({ place }) => [place[2], place[3]]),
+    route.legs.map((l) => l.length),
+  )
+  if (maps.some((layer) => areaMaps.includes(layer))) {
+    output.setMetadataTags({
+      comment:
+        worldCoverCredit +
+        '. Regional imagery resampled and color mapped. https://esa-worldcover.org/en/data-access · CC BY 4.0 https://creativecommons.org/licenses/by/4.0/',
+    })
+  }
   const source = new CanvasSource(canvas, { codec, bitrate, keyFrameInterval: 2 })
   output.addVideoTrack(source, { frameRate: 30 })
   await renderer.prepare(route)

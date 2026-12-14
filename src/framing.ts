@@ -119,3 +119,49 @@ export function covers(r: typeof bayWide, lat: number, lon: number, margin = 0) 
 export function regionAt(lat: number, lon: number, margin = 0.6) {
   return regions.find((r) => covers(r.outer ?? r, lat, lon, margin))
 }
+
+// Ground span is the width of the short side of the frame in km. Fade the
+// larger footprint in first, so a local texture never appears as a sharp box.
+export const terrainSpan = 2450
+export const overviewMaps = [
+  { file: 'great-lakes.webp', left: -90, top: 52, width: 19, height: 27 },
+  { file: 'east-asia.webp', left: 111, top: 42, width: 34, height: 28 },
+]
+export const areaMaps = [
+  { file: 'erie.webp', left: -83, top: 43, width: 4, height: 3 },
+  { file: 'taiwan.webp', left: 119, top: 26, width: 4, height: 4 },
+  { file: 'kansai.webp', left: 133, top: 36, width: 4, height: 3 },
+]
+export type MapLayer = (typeof areaMaps)[number]
+export function imageryWeights(span: number) {
+  const fade = (start: number, finish: number) => ease(Math.log(start / span) / Math.log(start / finish))
+  return {
+    overview: fade(terrainSpan, 820),
+    area: fade(1750, 290),
+    detail: fade(270, 42),
+  }
+}
+export function layersFor(points: [number, number][], lengths: number[]) {
+  const needs = (layer: MapLayer, maxLength: number, margin: number) =>
+    lengths.some(
+      (length, i) =>
+        length <= maxLength &&
+        (covers(layer, points[i][0], points[i][1], margin) ||
+          covers(layer, points[i + 1][0], points[i + 1][1], margin)),
+    )
+  return [...overviewMaps.filter((l) => needs(l, 900, 1)), ...areaMaps.filter((l) => needs(l, 520, 0.6))]
+}
+
+// Select by camera position, independently of stop order. Each area fades
+// to zero before it can be replaced by another (e.g. Taiwan to Japan).
+export function mapAt(layers: MapLayer[], lat: number, lon: number, padding: number) {
+  for (const layer of layers) {
+    const x = Math.abs(((lon - layer.left - layer.width / 2 + 540) % 360) - 180) - layer.width / 2
+    const y = Math.abs(lat - layer.top + layer.height / 2) - layer.height / 2
+    const distance = Math.max(0, x, y)
+    if (distance < padding) return { layer, opacity: ease(1 - distance / padding) }
+  }
+}
+
+export const worldCoverCredit =
+  '© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium'

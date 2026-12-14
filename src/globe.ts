@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { makeTerrain } from './terrain'
-import { introDuration, planZoom, radius } from './framing'
+import { introDuration, planZoom, radius, terrainSpan } from './framing'
 import { distance, fmt, formatDate, km, label, tripTiming, type Place, type Stop } from './data'
 export type Config = {
   ratio: '16:9' | '9:16' | '1:1'
@@ -167,7 +167,7 @@ const shaders = {
       float rim=pow(1.-n.z,2.9);
       col+=vec3(.095,.42,.82)*rim*(.48+.68*sun)+vec3(.64,.83,1.)*pow(1.-n.z,15.);
       float span=min(extent.x,extent.y)*12742.;
-      gl_FragColor=vec4(mix(ground,col,smoothstep(1650.,4100.,span)),1.);
+      gl_FragColor=vec4(mix(ground,col,smoothstep(${terrainSpan.toFixed(1)},4650.,span)),1.);
     }`,
 }
 function plane(c: C, x: number, y: number, angle: number, size: number) {
@@ -234,7 +234,7 @@ export async function createRenderer() {
   ])
   earth.wrapS = cloud.wrapS = T.RepeatWrapping
   earth.anisotropy = Math.min(4, gl.capabilities.getMaxAnisotropy())
-  const terrain = makeTerrain(earth)
+  const terrain = makeTerrain(earth, gl)
   const u = {
     earth: { value: earth },
     cloud: { value: cloud },
@@ -292,16 +292,7 @@ export async function createRenderer() {
     if (gl.domElement.width !== W || gl.domElement.height !== H) gl.setSize(W, H, false)
     if (gl.getContext().isContextLost()) throw Error('Graphics memory unavailable. Reload and try 720p.')
     canvas.dataset.zoom = String(zoom)
-    const projectTerrain = terrain.render(
-      gl,
-      front,
-      east,
-      north,
-      u.extent.value,
-      lat,
-      lon,
-      config.terrain,
-    )
+    const projectTerrain = terrain.render(front, east, north, u.extent.value, lat, lon, config.terrain)
     if (!projectTerrain) gl.render(scene, camera)
     const project = (v: T.Vector3, flightHeight?: number) => {
       const x = v.dot(east),

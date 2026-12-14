@@ -742,3 +742,12 @@ San Francisco aerial imagery from USDA and USGS The National Map, USGS Imagery O
 https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer
 https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map
 Bay elevation grid adapted from Mapzen terrain tiles, credited above.
+
+Regional imagery
+The Great Lakes and East Asia overviews are geographic subsets of NASA Earth Observatory Blue Marble.
+https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/
+Lake Erie, Taiwan and Kansai layers use resampled and color-mapped RGB and near-infrared annual composites with water masking.
+© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium
+https://esa-worldcover.org/en/data-access
+https://creativecommons.org/licenses/by/4.0/
+Zanaga et al. (2022), ESA WorldCover 10 m 2021 v200. https://doi.org/10.5281/zenodo.7254221

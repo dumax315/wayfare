@@ -59,6 +59,7 @@ import {
   parse,
 } from './data'
 import { Stage } from './stage'
+import { worldCoverCredit } from './framing'
 import { defaults, type Renderer, type Config } from './globe'
 import './style.css'
 
@@ -878,7 +879,7 @@ function App() {
           </p>
           <small>
             Imagery by NASA Earth Observatory, USDA and USGS The National Map, with modified Copernicus
-            Sentinel data (2026). Terrain from NOAA ETOPO and Mapzen.{' '}
+            Sentinel data (2026). {worldCoverCredit}. Terrain from NOAA ETOPO and Mapzen.{' '}
             <a href="./notices.txt" target="_blank" rel="noreferrer">
               Credits
             </a>

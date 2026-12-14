@@ -2,6 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
+  imageryWeights,
+  layersFor,
+  areaMaps,
+  overviewMaps,
+  mapAt,
+  terrainSpan,
   planZoom,
   localZoom,
   radius,
@@ -104,4 +110,46 @@ test('the Bay Area mosaic extends past the tilted view in portrait and landscape
     assert.ok(covers(bayWide, lat, lon, -0.08))
   }
   assert.equal(regionAt(34.05, -118.24), undefined)
+})
+
+test('satellite detail fades in continuously across the globe, area and local map', () => {
+  assert.deepEqual(imageryWeights(terrainSpan), { overview: 0, area: 0, detail: 0 })
+  assert.deepEqual(imageryWeights(12), { overview: 1, area: 1, detail: 1 })
+  assert.ok(imageryWeights(850).area > 0.3)
+  assert.equal(imageryWeights(300).detail, 0)
+  let prior = imageryWeights(terrainSpan)
+  for (let span = terrainSpan; span > 10; span /= 1.126) {
+    const mix = imageryWeights(span)
+    assert.ok(mix.overview >= mix.area && mix.area >= mix.detail)
+    for (const key of Object.keys(mix)) {
+      assert.ok(mix[key] >= prior[key])
+      assert.ok(mix[key] - prior[key] < 0.17)
+    }
+    prior = mix
+  }
+})
+test('nearby imagery is shared across legs and skipped for distant flights', () => {
+  const names = (a, b, d) => layersFor([a, b], [d]).map((l) => l.file)
+  assert.deepEqual(names([41.4, -81.8], [42.2, -79.5], 212), ['great-lakes.webp', 'erie.webp'])
+  assert.deepEqual(names([25, 121.5], [23.5, 120.7], 210), ['east-asia.webp', 'taiwan.webp'])
+  assert.deepEqual(names([34, 135], [34.5, 135.5], 70), ['east-asia.webp', 'kansai.webp'])
+  assert.deepEqual(names([37.62, -122.38], [37.76, -122.42], 16), [])
+  assert.deepEqual(names([34, 135], [25, 121.5], 1670), [])
+  const merged = layersFor(
+    [
+      [34, 135],
+      [34, 135.4],
+      [23.4, 120.6],
+      [23.5, 120.7],
+    ],
+    [45, 1700, 11],
+  )
+  assert.equal(merged.length, 3)
+  for (const layer of [...overviewMaps, ...areaMaps]) {
+    const asset = readFileSync(new URL('../public/terrain/' + layer.file, import.meta.url))
+    assert.equal(asset.toString('ascii', 8, 12), 'WEBP')
+    const result = mapAt([layer], layer.top, layer.left, 4.5)
+    assert.equal(result.opacity, 1)
+    assert.equal(mapAt([layer], layer.top, layer.left - 4.5, 4.5), undefined)
+  }
 })
