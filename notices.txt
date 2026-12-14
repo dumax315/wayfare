@@ -726,3 +726,9 @@ https://cds.climate.copernicus.eu/licences/ec-sentinel
 Elevation from Mapzen terrain tiles, with data from USGS, NASA SRTM and NOAA.
 https://registry.opendata.aws/terrain-tiles/
 https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+
+Bay Area landmark reference points
+16th St. Mission station (BART station data) https://github.com/enjalot/bart/blob/master/data/bart_stations.json
+Uber Headquarters Building 1 © OpenStreetMap contributors, via https://mapcarta.com/W1047709621
+OpenStreetMap data is available under the Open Database License https://www.openstreetmap.org/copyright
+Oaks Card Club https://yellowpages.swiss/company/65593/oaks-card-club-emeryville-san-francisco
