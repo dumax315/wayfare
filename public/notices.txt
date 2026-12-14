@@ -715,3 +715,14 @@ https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html
 https://creativecommons.org/licenses/by/4.0/
 Additional place references from GeoNames and © OpenStreetMap contributors (ODbL, https://www.openstreetmap.org/copyright).
 Trail context from the Tanabe City Kumano Tourism Bureau, https://www.tb-kumano.jp/en/kumano-kodo/
+
+3D terrain
+NOAA National Centers for Environmental Information (2022). ETOPO 2022 15 Arc-Second Global Relief Model. NOAA NCEI. https://doi.org/10.25921/fd45-gt74
+60 arc-second ice surface elevation derivative, clipped to non-negative heights, quantized, and tiled for WebGL.
+https://www.ncei.noaa.gov/products/etopo-global-relief-model
+
+Kii Peninsula and Alishan imagery contains modified Copernicus Sentinel data (2026).
+https://cds.climate.copernicus.eu/licences/ec-sentinel
+Elevation from Mapzen terrain tiles, with data from USGS, NASA SRTM and NOAA.
+https://registry.opendata.aws/terrain-tiles/
+https://github.com/tilezen/joerd/blob/master/docs/attribution.md

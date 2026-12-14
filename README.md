@@ -8,7 +8,7 @@ Turn a list of places into a downloadable animated globe. Wayfare is a static Re
 
 1. Open the itinerary menu and choose **Clear itinerary** to start fresh, or click a sample city to edit it. Search cities and IATA airport codes. For other places type a name and decimal coordinates such as `Mt Fuji @ 35.36,138.73`.
 2. Set the transport between stops and optionally add arrival dates. Drag the grip to reorder stops or click it to move one step. The list order determines playback. Dates are captions.
-3. Choose landscape, portrait or square and a duration from 5 to 30 seconds. Use **Customize** to change the line color, labels and half-second end card. Dragging the globe changes the inspection view only.
+3. Choose landscape, portrait or square and a duration from 5 to 30 seconds. Use **Customize** to change local zoom, 3D terrain, line color, labels and the half-second end card. Dragging the globe changes the inspection view only.
 4. Press play, then **Export video → Create video**. Keep the tab open until you can click **Download**. Choose 720p on lower-memory devices. Downloads are silent, 30 fps, up to 1080p. MP4/H.264 is preferred, with WebM fallback when supported.
 
 ## Text and AI import
@@ -38,9 +38,17 @@ Run `npm run build` and serve `dist/` from a static HTTPS host. `npm run preview
 
 No database, background queue, VPS, hosted rendering or metered API is required. This site needs WebGL 2, a secure context (HTTPS or localhost) and a compatible WebCodecs encoder. Playback and export speed depend on the device. The project supports up to 120 stops. Route lines show direct great-circle approximations even for ground travel. They are not directions. Exact coverage varies by city and airport. Small settlements and trail sections use representative points. For a precise point use decimal coordinates.
 
+## Camera and elevation
+
+Short trips open on a local view. During playback and export, the camera follows the route and tilts toward the landscape as it gets closer. **Customize → Local zoom** offers Wide, Close (default) and Extra close. Disable **3D terrain** for a top-down view. In fast sequences the camera spreads large changes of scale over several legs.
+
+The terrain renderer displaces a Three.js grid using elevation data. The route, icons and place markers are projected into that view. Vertical relief is exaggerated for readability. Terrain is illustrative and the path between stops remains a direct approximation.
+
+The app serves its own elevation tiles. The global layer uses [NOAA ETOPO 2022](https://www.ncei.noaa.gov/products/etopo-global-relief-model) at 60 arc seconds, about 1.85 km north to south. The Kii Peninsula and Alishan have regional elevation grids at roughly 60 m and higher-detail Sentinel imagery. Local detail varies, especially on very short legs outside those regions. Preview and export share the same renderer. Up to eight 30° tiles with 4° margins are loaded per itinerary, plus any applicable regional layers. Other locations use the coarser global grid. If elevation data is unavailable, the map still zooms using the satellite layer.
+
 ## Privacy
 
-The editor stores the current stops and preferences in this browser’s local storage. Clear the itinerary or remove site data on a shared device. Generated files are created in memory. All static resources, including the global place index, fonts and flags, are served by the same host. Country flag image requests can reveal a country code to the host. Wayfare sends no route, typed query or video to an application server. Any notes you independently share with a separate AI assistant are subject to that service’s practices.
+The editor stores the current stops and preferences in this browser’s local storage. Clear the itinerary or remove site data on a shared device. Generated files are created in memory. All static resources, including the global place index, fonts and flags, are served by the same host. Requests for flags and terrain files can reveal country codes and broad geographic regions to the host. Wayfare sends no route, typed query or video to an application server. Any notes you independently share with a separate AI assistant are subject to that service’s practices.
 
 ## Credits
 

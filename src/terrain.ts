@@ -1,0 +1,306 @@
+import * as T from 'three'
+import { ease, radius, regions, regionAt, tileKey } from './framing'
+import type { Stop } from './data'
+
+type Grid = {
+  samples: Uint8Array
+  width: number
+  height: number
+  map: T.DataTexture
+  bounds: T.Vector4
+  photo?: T.Texture
+}
+const degrees = 180 / Math.PI
+const base = './terrain/'
+
+async function fetchGrid(key: string): Promise<Grid> {
+  const region = ['kii', 'alishan'].includes(key)
+  const image = new Image()
+  image.src = base + key + '.png'
+  await image.decode()
+  const width = image.naturalWidth,
+    height = image.naturalHeight
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')!
+  ctx.drawImage(image, 0, 0)
+  const rgba = ctx.getImageData(0, 0, width, height).data
+  const samples = new Uint8Array(width * height)
+  for (let i = 0; i < samples.length; i++) samples[i] = rgba[4 * i]
+  canvas.width = canvas.height = 1
+  const map = new T.DataTexture(samples, width, height, T.RedFormat)
+  map.magFilter = map.minFilter = T.LinearFilter
+  if (key === 'world') map.wrapS = T.RepeatWrapping
+  map.needsUpdate = true
+  const bounds = new T.Vector4(-180, 90, 360, 180)
+  if (!region && key !== 'world')
+    bounds.set(-184 + (+key % 12) * 30, 94 - Math.floor(+key / 12) * 30, 38, 38)
+  let photo: T.Texture | undefined
+  if (region) {
+    photo = await new T.TextureLoader().loadAsync(base + key + '.jpg')
+    photo.flipY = false
+  }
+  return { samples, width, height, map, bounds, photo }
+}
+
+// Keep CPU projection of pins and paths synchronized with the vertex shader.
+// Images contain round(2.7 * sqrt(elevation in meters)), north at the top.
+function heightAt(g: Grid, lon: number, lat: number, under = 0): number {
+  const { width: w, height: h, bounds: b, samples: a } = g
+  const u = ((lon - b.x + 720) % 360) / b.z,
+    v = (b.y - lat) / b.w
+  const weight = b.z === 360 ? 1 : ease(Math.min(u, 1 - u, v, 1 - v) * 12)
+  if (!weight) return under
+  const x = u * w - 0.5,
+    y = Math.max(0, Math.min(h - 1, v * h - 0.5))
+  const i = Math.floor(x),
+    j = Math.floor(y)
+  const x0 = (i + w) % w,
+    x1 = (i + 1) % w,
+    y0 = j * w,
+    y1 = Math.min(j + 1, h - 1) * w
+  const p = x - i,
+    q = y - j
+  const sample =
+    (a[y0 + x0] * (1 - p) + a[y0 + x1] * p) * (1 - q) + (a[y1 + x0] * (1 - p) + a[y1 + x1] * p) * q
+  return under + ((sample * sample) / 7290 - under) * weight
+}
+
+const common = `
+uniform sampler2D worldDEM, tileDEM, regionDEM;
+uniform vec4 tileBox,regionBox;
+uniform vec3 east,north,front;
+uniform vec2 extent;
+uniform float tilt,strength,datum,depthScale,perspective;
+varying vec3 ground, terrainNormal;
+varying vec2 ll;
+const float deg=57.295779513;
+vec2 coords(vec2 loc,vec4 bounds){
+  return vec2(mod(loc.x-bounds.x+720.,360.),bounds.y-loc.y)/bounds.zw;
+}
+float fade(vec2 uv){
+  return smoothstep(0.,1./12.,min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y)));
+}
+float meters(sampler2D dem,vec2 uv){
+  float value=texture2D(dem,uv).r*(255./2.7);
+  return value*value*.001;
+}
+`
+const vertexShader =
+  common +
+  `
+float heightKm(vec2 coord){
+  vec2 t=coords(coord,tileBox),r=coords(coord,regionBox);
+  float alt=meters(worldDEM,vec2(coord.x/360.+.5,.5-coord.y/180.));
+  if(tileBox.z<360.) alt=mix(alt,meters(tileDEM,t),fade(t));
+  if(regionBox.z<360.) alt=mix(alt,meters(regionDEM,r),fade(r));
+  return alt;
+}
+void main(){
+  // Build a tangent grid around the camera, reproject each vertex to the globe,
+  // then displace it before pitching the view. The extra border covers the far edge.
+  float ct=cos(tilt),st=sin(tilt);
+  vec2 xy=position.xy*extent*vec2(1.32,1.58/ct);
+  vec3 n=east*xy.x+north*xy.y+front*sqrt(max(0.,1.-dot(xy,xy)));
+  ll=vec2(atan(n.x,n.z),asin(clamp(n.y,-1.,1.)))*deg;
+  float z=(heightKm(ll)-datum)*strength;
+  // Interpolate central-difference normals. Sampling at the mesh footprint
+  // prevents tiny ridges from shimmering when the camera is moving.
+  float stepSize=max(0.000009,min(extent.x,extent.y)*.012);
+  vec2 dx=vec2(stepSize*deg/max(.01,cos(ll.y/deg)),0.);
+  vec2 dy=vec2(0.,stepSize*deg);
+  terrainNormal=normalize(vec3((heightKm(ll-dx)-heightKm(ll+dx))*strength,
+      (heightKm(ll-dy)-heightKm(ll+dy))*strength,2.*stepSize));
+  ground=vec3(xy,z);
+  float depth=-xy.y*st+z*ct;
+  gl_Position=vec4(xy.x/extent.x,(xy.y*ct+z*st)/extent.y,-depth/depthScale,1.-perspective*depth);
+  // Interpolate a continuous longitude even when crossing the date line.
+  float center=atan(front.x,front.z)*deg;
+  ll.x=center+mod(ll.x-center+540.,360.)-180.;
+}`
+const fragmentShader =
+  common +
+  `
+uniform sampler2D earth,detail;
+uniform float blend;
+void main(){
+  vec2 uv=vec2(ll.x/360.+.5,ll.y/180.+.5);
+  vec3 tex=texture2D(earth,uv).rgb;
+  float water=smoothstep(.015,.13,tex.b-tex.r);
+  vec3 col=pow(tex,vec3(.88))*vec3(1.16,1.19,1.08);
+  col=mix(col,col*vec3(.38,.9,1.06)+vec3(.005,.060,.115),water);
+  vec2 r=coords(ll,regionBox);
+  float regional=regionBox.z<360.?fade(r):0.;
+  vec3 closer=texture2D(detail,clamp(r,0.,1.)).rgb;
+  col=mix(col,pow(closer,vec3(.83))*vec3(1.12,1.14,1.06),regional*blend);
+  vec3 normal=normalize(terrainNormal);
+  float slope=dot(normal,normalize(vec3(-.65,.56,.69)));
+  float illum=clamp(.48+.94*slope,.38,1.43);
+  vec3 lit=col*illum+vec3(.018,.043,.08)*(1.-max(slope,0.));
+  lit=mix(lit,vec3(.52,.69,.85),smoothstep(-.4,1.6,ground.y/extent.y)*.22);
+  gl_FragColor=vec4(mix(col,lit,blend),1.);
+}`
+
+export function makeTerrain(earth: T.Texture) {
+  const grids = new Map<string, Grid>()
+  const pending = new Map<string, Promise<void>>()
+  const scene = new T.Scene()
+  const camera = new T.Camera()
+  const geo = new T.PlaneGeometry(2, 2, 320, 320)
+  const uniforms = {
+    earth: { value: earth },
+    worldDEM: { value: earth },
+    tileDEM: { value: earth },
+    regionDEM: { value: earth },
+    detail: { value: earth },
+    tileBox: { value: new T.Vector4() },
+    regionBox: { value: new T.Vector4() },
+    east: { value: new T.Vector3() },
+    north: { value: new T.Vector3() },
+    front: { value: new T.Vector3() },
+    extent: { value: new T.Vector2() },
+    tilt: { value: 0 },
+    strength: { value: 0 },
+    datum: { value: 0 },
+    depthScale: { value: 0 },
+    perspective: { value: 0 },
+    blend: { value: 0 },
+  }
+  const mat = new T.ShaderMaterial({ uniforms, vertexShader, fragmentShader, side: T.DoubleSide })
+  const mesh = new T.Mesh(geo, mat)
+  mesh.frustumCulled = false
+  scene.add(mesh)
+  let disposed = false
+  function release(g: Grid) {
+    g.map.dispose()
+    g.photo?.dispose()
+  }
+  function load(key: string) {
+    if (grids.has(key)) return
+    if (!pending.has(key)) {
+      const task = fetchGrid(key)
+        .then((g) => {
+          if (disposed) {
+            release(g)
+            return
+          }
+          if (key === 'kii' || key === 'alishan') {
+            const b = regions.find((r) => r.key === key)!
+            g.bounds.set(b.left, b.top, b.width, b.height)
+          }
+          grids.set(key, g)
+          if (grids.size > 11) {
+            const first = [...grids.keys()].find((k) => /^\d+$/.test(k))!
+            release(grids.get(first)!)
+            grids.delete(first)
+          }
+        })
+        .catch(() => {
+          console.warn('Terrain layer unavailable', key)
+        })
+        .finally(() => pending.delete(key))
+      pending.set(key, task)
+    }
+    return pending.get(key)
+  }
+  async function prepare(stops: Stop[], lengths: number[]) {
+    const keys = new Set<string>()
+    const regions = new Set<string>()
+    for (let i = 0; i < lengths.length; i++) {
+      if (lengths[i] > 900) continue
+      for (const {
+        place: [, , lat, lon],
+      } of stops.slice(i, i + 2)) {
+        const reg = regionAt(lat, lon)
+        if (reg) regions.add(reg.key)
+        if (keys.size < 8) keys.add(tileKey(lat, lon))
+      }
+    }
+    if (!keys.size) return
+    const jobs = ['world', ...regions, ...keys]
+    // Decode only two grids at once to bound transient memory on phones.
+    for (let i = 0; i < jobs.length; i += 2) await Promise.all(jobs.slice(i, i + 2).map(load))
+  }
+  function render(
+    gl: T.WebGLRenderer,
+    front: T.Vector3,
+    east: T.Vector3,
+    north: T.Vector3,
+    extent: T.Vector2,
+    lat: number,
+    lon: number,
+    tilted: boolean,
+  ) {
+    const world = grids.get('world')
+    const short = Math.min(extent.x, extent.y),
+      long = Math.max(extent.x, extent.y)
+    const span = short * 2 * radius
+    if (!world || span >= 1650) return null
+    const tile = grids.get(tileKey(lat, lon)) || world
+    const local = grids.get(regionAt(lat, lon)?.key || '') || world
+    const elevation = (x: number, y: number) => {
+      let a = heightAt(world, x, y)
+      if (tile !== world) a = heightAt(tile, x, y, a)
+      if (local !== world) a = heightAt(local, x, y, a)
+      return a
+    }
+    const blend = ease(Math.log(1650 / span) / Math.log(1650 / 145))
+    const tilt = tilted ? blend * 0.74 : 0
+    const strength = tilted ? (blend * Math.min(7, 1.26 + span * 0.027)) / radius : 0
+    // A small neighborhood keeps the camera height stable over valleys.
+    const step = span / 1300
+    const datum =
+      (2 * elevation(lon, lat) +
+        elevation(lon + step, lat) +
+        elevation(lon - step, lat) +
+        elevation(lon, lat + step) +
+        elevation(lon, lat - step)) /
+      6
+    const perspective = tilted ? blend / (long * 5.5) : 0
+    const u = uniforms
+    u.east.value.copy(east)
+    u.north.value.copy(north)
+    u.front.value.copy(front)
+    u.extent.value.copy(extent)
+    u.worldDEM.value = world.map
+    u.tileDEM.value = tile.map
+    u.regionDEM.value = local.map
+    u.tileBox.value.copy(tile.bounds)
+    u.regionBox.value.copy(local.bounds)
+    u.detail.value = local.photo || earth
+    u.strength.value = strength
+    u.tilt.value = tilt
+    u.datum.value = datum
+    u.perspective.value = perspective
+    u.depthScale.value = 5 * long
+    u.blend.value = blend
+    gl.render(scene, camera)
+    const cos = Math.cos(tilt),
+      sin = Math.sin(tilt)
+    const height = (v: T.Vector3) =>
+      elevation(
+        Math.atan2(v.x, v.z) * degrees,
+        Math.asin(Math.max(-1, Math.min(1, v.y / v.length()))) * degrees,
+      )
+    const project = (v: T.Vector3, x: number, y: number, flightHeight?: number) => {
+      const length = v.length()
+      const ground = flightHeight ?? height(v)
+      const alt = (ground - datum) * strength + Math.max(0, length - 1) * blend
+      const scale = 1 / Math.max(0.35, 1 - (-y * sin + alt * cos) * perspective)
+      return { x: x * scale, y: (y * cos + alt * sin) * scale }
+    }
+    return { height, project }
+  }
+  return {
+    prepare,
+    render,
+    dispose() {
+      disposed = true
+      grids.forEach(release)
+      grids.clear()
+      geo.dispose()
+      mat.dispose()
+    },
+  }
+}

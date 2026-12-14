@@ -41,11 +41,22 @@ export function Stage({
   const [cover, setCover] = useState(true)
   const [view, move] = useState(initial)
   const [menu, setMenu] = useState('')
+  const [prepared, ready] = useState<ReturnType<typeof itinerary>>()
   const pos = useRef<[number, number] | null>(null)
   const route = useMemo(() => itinerary(stops), [stops])
   const ratio = aspect(config)
   const { seconds } = config
-  const enabled = !!renderer && stops.length >= 2 && !blocked
+  const enabled = !!renderer && stops.length >= 2 && !blocked && prepared === route
+  useEffect(() => {
+    if (!renderer) return
+    let active = true
+    renderer.prepare(route).then(() => {
+      if (active) ready(route)
+    })
+    return () => {
+      active = false
+    }
+  }, [renderer, route])
   useEffect(() => {
     let alive = true,
       r: Renderer | undefined
@@ -106,7 +117,7 @@ export function Stage({
     } catch (e) {
       setError((e as Error).message)
     }
-  }, [renderer, route, width, height, config, time, cover, view, blocked])
+  }, [renderer, route, width, height, config, time, cover, view, blocked, prepared])
   useEffect(() => {
     if (!play) return
     let id = 0
@@ -232,6 +243,26 @@ export function Stage({
                   </button>
                 ))}
               </div>
+              <label>
+                Local zoom
+                <select
+                  aria-label="Local zoom"
+                  value={config.detail}
+                  onChange={(e) => setConfig({ ...config, detail: Number(e.target.value) })}
+                >
+                  <option value="0.65">Wide</option>
+                  <option value="1">Close</option>
+                  <option value="1.35">Extra close</option>
+                </select>
+              </label>
+              <label>
+                3D terrain
+                <input
+                  type="checkbox"
+                  checked={config.terrain}
+                  onChange={() => setConfig({ ...config, terrain: !config.terrain })}
+                />
+              </label>
               {(['labels', 'caption', 'summary'] as const).map((k, i) => (
                 <label key={k}>
                   {['Place labels', 'Travel details', 'End card'][i]}
@@ -274,7 +305,7 @@ export function Stage({
           if (!pos.current) return
           const [x, y] = pos.current
           pos.current = [e.clientX, e.clientY]
-          const k = 140 / Math.min(width, height)
+          const k = 140 / Math.min(width, height) / Number(e.currentTarget.dataset.zoom || 1)
           move((v) => ({
             ...v,
             lon: v.lon - (e.clientX - x) * k,
@@ -282,6 +313,12 @@ export function Stage({
           }))
         }}
       />
+      {renderer && prepared !== route && !blocked && (
+        <div className="terrain-status">
+          <LoaderCircle className="spin" />
+          Loading terrain
+        </div>
+      )}
       {(!renderer || error) && (
         <div className="loading">
           {error || (

@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { makeTerrain } from './terrain'
+import { legZoom, radius } from './framing'
 import { distance, fmt, formatDate, km, label, type Place, type Stop } from './data'
 export type Config = {
   ratio: '16:9' | '9:16' | '1:1'
@@ -7,6 +9,8 @@ export type Config = {
   labels: boolean
   summary: boolean
   caption: boolean
+  terrain: boolean
+  detail: number
   title: string
 }
 export const defaults: Config = {
@@ -16,6 +20,8 @@ export const defaults: Config = {
   labels: true,
   summary: true,
   caption: true,
+  terrain: true,
+  detail: 1,
   title: 'My journey',
 }
 export const aspect = (c: Config) => (c.ratio === '16:9' ? 16 / 9 : c.ratio === '1:1' ? 1 : 9 / 16)
@@ -43,8 +49,11 @@ export function itinerary(stops: Stop[]) {
   let center = points.reduce((v, p) => v.add(p), new T.Vector3()).normalize()
   if (center.length() < 0.5) center = points[0] || point(24, -22)
   if (points.length > 1 && center.dot(points[0]) < 0.18) center = travel(points[0], points[1], 0.5)
+  const spread = Math.max(0, ...points.map((p) => center.angleTo(p)))
+  const regional = points.length > 1 && spread < 0.22 && spread > 0
+  const overviewZoom = regional ? Math.min(1450, 0.51 / spread) : 1
   // Frame the first crossing and leave space for the route over the horizon.
-  if (points.length > 1) {
+  if (points.length > 1 && !regional) {
     const mid = travel(points[0], points[1], 0.5)
     const focus = travel(center, mid, 0.51)
     const look = point(
@@ -74,6 +83,7 @@ export function itinerary(stops: Stop[]) {
     legs,
     points,
     center,
+    overviewZoom,
     stops,
     total: distance(stops),
     weights: legs.reduce((sum, l) => sum + l.weight, 0),
@@ -181,6 +191,7 @@ export async function createRenderer() {
   ])
   earth.wrapS = cloud.wrapS = T.RepeatWrapping
   earth.anisotropy = Math.min(4, gl.capabilities.getMaxAnisotropy())
+  const terrain = makeTerrain(earth)
   const u = {
     earth: { value: earth },
     cloud: { value: cloud },
@@ -221,23 +232,17 @@ export async function createRenderer() {
     const frac = leg ? clamp(remaining / leg.weight) : 0
     const t = cover ? 0.46 : smooth(frac) * 0.7 + frac * 0.3
     let aim = center.clone(),
-      zoom = 1
+      zoom = route.overviewZoom
     if (leg && !cover) {
       const follow = travel(leg.a, leg.b, t)
       const k = Math.sin(Math.PI * frac) ** 2
       const mid = travel(leg.a, leg.b, 0.5)
       const mix = smooth(time / Math.min(1, duration * 0.16)) * (1 - exit)
-      aim = travel(center, travel(follow, mid, 0.48 * k), mix)
-      const target = (j: number) =>
-        Math.min(5.4, 0.98 + 2050 / (legs[clamp(j, 0, legs.length - 1)].length + 300))
-      const z = target(index)
-      zoom =
-        1 +
-        mix *
-          ((frac < 0.5
-            ? z + (target(index - 1) - z) * 0.5 * (1 - smooth(frac * 2))
-            : z + (target(index + 1) - z) * 0.5 * smooth(frac * 2 - 1)) -
-            1)
+      const target = legZoom(legs, index, frac, config.detail, duration / route.weights)
+      zoom = route.overviewZoom * Math.pow(target / route.overviewZoom, mix)
+      // Center on the traveler before descending into the local map.
+      const away = (1 - mix) * Math.min(1, route.overviewZoom / zoom)
+      aim = travel(travel(follow, mid, 0.48 * k), center, away)
     }
     const lon = Math.atan2(aim.x, aim.z) / rad + view.lon,
       lat = clamp(Math.asin(clamp(aim.y, -1, 1)) / rad + view.lat, -89.98, 89.98)
@@ -248,31 +253,63 @@ export async function createRenderer() {
     const size = poster ? Math.min(W * 0.89, H * 0.835) : Math.min(W, H)
     const scale = size / 600
     const R = size * (W < H ? 0.434 : 0.459) * zoom * view.zoom
-    const project = (v: T.Vector3) => ({
-      x: w + R * v.dot(east),
-      y: h - R * v.dot(north),
-      z: v.dot(front),
-    })
     u.extent.value.set(w / R, h / R)
     if (gl.domElement.width !== W || gl.domElement.height !== H) gl.setSize(W, H, false)
     if (gl.getContext().isContextLost()) throw Error('Graphics memory unavailable. Reload and try 720p.')
-    gl.render(scene, camera)
+    canvas.dataset.zoom = String(zoom)
+    const projectTerrain = terrain.render(
+      gl,
+      front,
+      east,
+      north,
+      u.extent.value,
+      lat,
+      lon,
+      config.terrain,
+    )
+    if (!projectTerrain) gl.render(scene, camera)
+    const project = (v: T.Vector3, flightHeight?: number) => {
+      const x = v.dot(east),
+        y = v.dot(north),
+        z = v.dot(front)
+      if (
+        projectTerrain &&
+        z > 0 &&
+        Math.abs(x) < 4 * u.extent.value.x &&
+        Math.abs(y) < 4 * u.extent.value.y
+      ) {
+        const p = projectTerrain.project(v, x, y, flightHeight)
+        return { x: w + R * p.x, y: h - R * p.y, z }
+      }
+      return { x: w + R * x, y: h - R * y, z }
+    }
     c.drawImage(gl.domElement, 0, 0, W, H)
     c.save()
-    for (const [sx, sy, ss, sa] of stars) {
-      const x = sx * W,
-        y = sy * H
-      if ((x - w) ** 2 + (y - h) ** 2 < R * R * 1.01) continue
-      c.fillStyle = sa > 0.6 ? '#d4ecff' : '#a0c9ff'
-      c.globalAlpha = 0.16 + sa * 0.62
-      const r = scale * (0.35 + ss * 1.2)
-      c.fillRect(x, y, r, r)
-    }
+    if (zoom < 3)
+      for (const [sx, sy, ss, sa] of stars) {
+        const x = sx * W,
+          y = sy * H
+        if ((x - w) ** 2 + (y - h) ** 2 < R * R * 1.01) continue
+        c.fillStyle = sa > 0.6 ? '#d4ecff' : '#a0c9ff'
+        c.globalAlpha = 0.16 + sa * 0.62
+        const r = scale * (0.35 + ss * 1.2)
+        c.fillRect(x, y, r, r)
+      }
     c.restore()
     const summary = time >= end && config.summary && !cover
     const overview = cover || time >= duration
     const color = config.color
-    const active = leg ? project(leg.path(t)) : null
+    // Aircraft follow a smooth arc between airport elevations. Only surface
+    // modes should follow each ridge and valley along the way.
+    const endpoints = projectTerrain ? points.map(projectTerrain.height) : []
+    const onLeg = (v: T.Vector3, j: number, f: number) =>
+      project(
+        v,
+        projectTerrain && legs[j].dest.mode === 'Flight'
+          ? endpoints[j] * (1 - f) + endpoints[j + 1] * f
+          : undefined,
+      )
+    const active = leg ? onLeg(leg.path(t), index, t) : null
     c.lineJoin = 'round'
     c.lineCap = 'round'
     for (let j = 0; j < legs.length; j++) {
@@ -283,8 +320,17 @@ export async function createRenderer() {
       c.beginPath()
       let visible = false
       const last = !overview && j === index ? Math.floor(t * 96) : 96
+      // Cull distant paths before canvas tessellates their strokes.
+      if (
+        zoom > 10 &&
+        Math.min(front.angleTo(l.a), front.angleTo(l.b)) >
+          l.length / radius + 5 * Math.max(u.extent.value.x, u.extent.value.y)
+      ) {
+        c.restore()
+        continue
+      }
       for (let i = 0; i <= last; i++) {
-        const p = project(l.samples[i])
+        const p = onLeg(l.samples[i], j, i / 96)
         if (p.z < 0) {
           visible = false
           continue
@@ -305,7 +351,7 @@ export async function createRenderer() {
       c.stroke()
       c.restore()
     }
-    const projected = points.map(project)
+    const projected = points.map((p) => project(p))
     const labels: { x: number; y: number; dx: number; dy: number }[] = []
     const order = Array.from(points.keys()).reverse()
     if (!overview) order.sort((a, b) => Math.abs(a - index - 1) - Math.abs(b - index - 1))
@@ -360,8 +406,8 @@ export async function createRenderer() {
       }
     }
     if (active && leg && active.z > 0 && (!overview || cover)) {
-      const next = project(leg.path(Math.min(1, t + 0.005))),
-        prev = project(leg.path(Math.max(0, t - 0.005)))
+      const next = onLeg(leg.path(Math.min(1, t + 0.005)), index, Math.min(1, t + 0.005)),
+        prev = onLeg(leg.path(Math.max(0, t - 0.005)), index, Math.max(0, t - 0.005))
       const angle = Math.atan2(next.y - prev.y, next.x - prev.x)
       if (leg.dest.mode === 'Flight') plane(c, active.x, active.y, angle, scale * 53)
       else
@@ -418,7 +464,14 @@ export async function createRenderer() {
   }
   return {
     draw,
+    prepare(route: Route) {
+      return terrain.prepare(
+        route.stops,
+        route.legs.map((l) => l.length),
+      )
+    },
     dispose() {
+      terrain.dispose()
       geometry.dispose()
       material.dispose()
       earth.dispose()

@@ -286,7 +286,7 @@ function Exporter({
 }
 function App() {
   const [stops, change] = useState<Stop[]>(saved.stops),
-    [config, setConfig] = useState(saved.config)
+    [config, setConfig] = useState({ ...defaults, ...saved.config })
   const [renderer, setRenderer] = useState<Renderer>(),
     [ready, places] = useState('loading')
   const [modal, show] = useState(''),
@@ -725,7 +725,7 @@ function App() {
           <p>
             Press play or scrub the timeline. Drag the globe to explore. The camera resets to follow your
             route during playback and export. Routes and distances use direct arcs, including ground
-            travel.
+            travel. Short trips zoom in automatically. Adjust local zoom and 3D terrain in Customize.
           </p>
           <h3>3. Download your video</h3>
           <p>
@@ -737,7 +737,12 @@ function App() {
             Your edits are stored in this browser. Wayfare does not upload your route or video.
           </p>
           <small>
-            Imagery by NASA Earth Observatory. Locations from{' '}
+            Imagery by NASA Earth Observatory and modified Copernicus Sentinel data (2026). Terrain from
+            NOAA ETOPO and Mapzen.{' '}
+            <a href="./notices.txt" target="_blank" rel="noreferrer">
+              Credits
+            </a>
+            . Locations from{' '}
             <a href="https://www.geonames.org/" target="_blank" rel="noreferrer">
               GeoNames
             </a>{' '}

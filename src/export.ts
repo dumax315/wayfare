@@ -43,6 +43,8 @@ export async function renderMovie(
   })
   const source = new CanvasSource(canvas, { codec, bitrate, keyFrameInterval: 2 })
   output.addVideoTrack(source, { frameRate: 30 })
+  await renderer.prepare(route)
+  signal.throwIfAborted()
   const frames = config.seconds * 30
   await output.start()
   try {
