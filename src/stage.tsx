@@ -15,7 +15,7 @@ import {
   LoaderCircle,
 } from 'lucide-react'
 import { createRenderer, aspect, initial, itinerary, type Config, type Renderer } from './globe'
-import type { Stop } from './data'
+import { durations, timeLabel, type Stop } from './data'
 
 export function Stage({
   stops,
@@ -43,7 +43,10 @@ export function Stage({
   const [menu, setMenu] = useState('')
   const [prepared, ready] = useState<ReturnType<typeof itinerary>>()
   const pos = useRef<[number, number] | null>(null)
-  const route = useMemo(() => itinerary(stops), [stops])
+  const route = useMemo(
+    () => itinerary(stops, { seconds: config.seconds, summary: config.summary }),
+    [stops, config.seconds, config.summary],
+  )
   const ratio = aspect(config)
   const { seconds } = config
   const enabled = !!renderer && stops.length >= 2 && !blocked && prepared === route
@@ -166,7 +169,6 @@ export function Stage({
       document.removeEventListener('pointerdown', close)
     }
   })
-  const timeLabel = (s: number) => '0:' + String(Math.floor(s)).padStart(2, '0')
   function open(s: string) {
     setMenu(menu === s ? '' : s)
   }
@@ -175,7 +177,11 @@ export function Stage({
     setMenu('')
   }
   return (
-    <section ref={stage} className={'stage ' + (expanded ? 'expanded' : '')} aria-label="Video preview">
+    <section
+      ref={stage}
+      className={'stage ' + (ratio < 1 ? 'vertical ' : '') + (expanded ? 'expanded' : '')}
+      aria-label="Video preview"
+    >
       <div className="tools">
         <div className="pop">
           <button
@@ -206,13 +212,19 @@ export function Stage({
             onClick={() => open('duration')}
           >
             <Clock3 />
-            {seconds}s<ChevronDown />
+            {seconds === 60 ? '1 min' : seconds + 's'}
+            <ChevronDown />
           </button>
           {menu === 'duration' && (
-            <div className="dropdown">
-              {[5, 10, 15, 20, 30].map((x) => (
-                <button key={x} onClick={() => patch({ seconds: x })}>
-                  {x} seconds {seconds === x && <Check />}
+            <div className="dropdown durations">
+              {durations.map((x) => (
+                <button
+                  key={x}
+                  aria-label={x + ' seconds'}
+                  aria-pressed={seconds === x}
+                  onClick={() => patch({ seconds: x })}
+                >
+                  {x === 60 ? '1 min' : x + 's'} {seconds === x && <Check />}
                 </button>
               ))}
             </div>

@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { makeTerrain } from './terrain'
-import { legZoom, radius } from './framing'
-import { distance, fmt, formatDate, km, label, type Place, type Stop } from './data'
+import { introDuration, planZoom, radius } from './framing'
+import { distance, fmt, formatDate, km, label, tripTiming, type Place, type Stop } from './data'
 export type Config = {
   ratio: '16:9' | '9:16' | '1:1'
   seconds: number
@@ -14,7 +14,7 @@ export type Config = {
   title: string
 }
 export const defaults: Config = {
-  ratio: '16:9',
+  ratio: '9:16',
   seconds: 15,
   color: '#ffb438',
   labels: true,
@@ -44,7 +44,8 @@ function travel(a: T.Vector3, b: T.Vector3, t: number) {
     axis.crossVectors(a, Math.abs(a.y) > 0.99 ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 1, 0))
   return a.clone().applyAxisAngle(axis.normalize(), a.angleTo(b) * clamp(t))
 }
-export function itinerary(stops: Stop[]) {
+export function itinerary(stops: Stop[], config: Pick<Config, 'seconds' | 'summary'>) {
+  const timing = tripTiming(stops, config)
   const points = stops.map((s) => location(s.place))
   let center = points.reduce((v, p) => v.add(p), new T.Vector3()).normalize()
   if (center.length() < 0.5) center = points[0] || point(24, -22)
@@ -76,7 +77,7 @@ export function itinerary(stops: Stop[]) {
       path,
       samples,
       dest,
-      weight: 1 + 0.48 * Math.min(1, Math.sqrt(length / 8800)),
+      weight: timing.frames[i],
     }
   })
   return {
@@ -86,10 +87,48 @@ export function itinerary(stops: Stop[]) {
     overviewZoom,
     stops,
     total: distance(stops),
-    weights: legs.reduce((sum, l) => sum + l.weight, 0),
+    timing,
   }
 }
 type Route = ReturnType<typeof itinerary>
+// Use the same route clock for the vehicle, camera and export. A small
+// symmetric window rounds camera turns at stops without delaying the marker.
+function positionAt(route: Route, time: number, duration: number) {
+  let remaining = clamp(time, 0, duration) * 30 + 1e-8,
+    index = 0
+  while (index < route.legs.length - 1 && remaining >= route.legs[index].weight)
+    remaining -= route.legs[index++].weight
+  const leg = route.legs[index]
+  const frac = leg ? clamp(remaining / leg.weight) : 0
+  return { index, leg, t: smooth(frac) * 0.7 + frac * 0.3 }
+}
+
+function planCamera(route: Route, detail: number, duration: number, end: number) {
+  const { center, legs, overviewZoom } = route
+  const zoomAt = planZoom(legs, overviewZoom, detail, duration, end)
+  const lead = introDuration(duration)
+  return (time: number) => {
+    if (!legs.length || time <= 0 || time >= end) return { aim: center, zoom: overviewZoom }
+    const zoom = zoomAt(time)
+    const focus = new T.Vector3()
+    for (let k = -8; k <= 8; k++) {
+      const at = clamp(time + k * 0.034, 0, duration)
+      const { leg, t } = positionAt(route, at, duration)
+      const weight = (1 - (k / 9) ** 2) ** 3
+      focus.addScaledVector(travel(leg.a, leg.b, t), weight)
+    }
+    focus.normalize()
+    const { leg, t } = positionAt(route, time, duration)
+    const traveler = travel(leg.a, leg.b, t)
+    // Limit the lead in screen space while looking around a bend.
+    const offset = (traveler.angleTo(focus) * zoom) / 0.52
+    const follow = travel(traveler, focus, offset < 1e-6 ? 1 : Math.tanh(offset) / offset)
+    const mix = smooth(time / lead) * smooth((end - time) / (end - duration))
+    const away = (1 - mix) * Math.min(1, overviewZoom / zoom)
+    return { aim: travel(follow, center, away), zoom }
+  }
+}
+
 type C = CanvasRenderingContext2D
 const shaders = {
   vertexShader: `varying vec2 v;void main(){v=position.xy;gl_Position=vec4(position.xy,0.,1.);}`,
@@ -117,6 +156,9 @@ const shaders = {
       float water=smoothstep(.015,.13,tex.b-tex.r);
       vec3 col=pow(tex,vec3(.88))*vec3(1.16,1.19,1.08);
       col=mix(col,col*vec3(.38,.9,1.06)+vec3(.005,.060,.115),water);
+      // Fade atmospheric lighting to the terrain shader's starting color
+      // before handing the view from the sphere to the displaced mesh.
+      vec3 ground=col;
       float clouds=textureGrad(cloud,uv,dx,dy).r;
       col=mix(col,vec3(.94,.98,1.),clouds*.48);
       float diffuse=smoothstep(-.47,.95,dot(n,light));
@@ -124,7 +166,8 @@ const shaders = {
       col+=vec3(.018,.056,.13)*(1.-diffuse);
       float rim=pow(1.-n.z,2.9);
       col+=vec3(.095,.42,.82)*rim*(.48+.68*sun)+vec3(.64,.83,1.)*pow(1.-n.z,15.);
-      gl_FragColor=vec4(col,1.);
+      float span=min(extent.x,extent.y)*12742.;
+      gl_FragColor=vec4(mix(ground,col,smoothstep(1650.,4100.,span)),1.);
     }`,
 }
 function plane(c: C, x: number, y: number, angle: number, size: number) {
@@ -207,6 +250,8 @@ export async function createRenderer() {
   const screen = new T.Mesh(geometry, material)
   screen.frustumCulled = false
   scene.add(screen)
+  let plan:
+    { route: Route; detail: number; end: number; sample: ReturnType<typeof planCamera> } | undefined
   function draw(
     canvas: HTMLCanvasElement,
     route: Route,
@@ -220,30 +265,20 @@ export async function createRenderer() {
       H = canvas.height,
       w = W / 2,
       h = H / 2
-    const { center, stops, legs, points } = route
-    const end = config.seconds - (config.summary ? 0.5 : 0),
-      out = Math.min(1.25, end * 0.13)
-    const duration = end - out
-    const exit = smooth((time - duration) / out)
-    let remaining = clamp(time / duration) * route.weights,
-      index = 0
-    while (index < legs.length - 1 && remaining > legs[index].weight) remaining -= legs[index++].weight
-    const leg = legs[index]
-    const frac = leg ? clamp(remaining / leg.weight) : 0
-    const t = cover ? 0.46 : smooth(frac) * 0.7 + frac * 0.3
-    let aim = center.clone(),
-      zoom = route.overviewZoom
-    if (leg && !cover) {
-      const follow = travel(leg.a, leg.b, t)
-      const k = Math.sin(Math.PI * frac) ** 2
-      const mid = travel(leg.a, leg.b, 0.5)
-      const mix = smooth(time / Math.min(1, duration * 0.16)) * (1 - exit)
-      const target = legZoom(legs, index, frac, config.detail, duration / route.weights)
-      zoom = route.overviewZoom * Math.pow(target / route.overviewZoom, mix)
-      // Center on the traveler before descending into the local map.
-      const away = (1 - mix) * Math.min(1, route.overviewZoom / zoom)
-      aim = travel(travel(follow, mid, 0.48 * k), center, away)
+    const { stops, legs, points } = route
+    const { end, duration } = route.timing
+    const position = positionAt(route, time, duration)
+    const { index, leg } = position
+    const t = cover ? 0.46 : position.t
+    if (!plan || plan.route !== route || plan.detail !== config.detail || plan.end !== end) {
+      plan = {
+        route,
+        detail: config.detail,
+        end,
+        sample: planCamera(route, config.detail, duration, end),
+      }
     }
+    const { aim, zoom } = plan.sample(cover ? 0 : time)
     const lon = Math.atan2(aim.x, aim.z) / rad + view.lon,
       lat = clamp(Math.asin(clamp(aim.y, -1, 1)) / rad + view.lat, -89.98, 89.98)
     const front = u.front.value.copy(point(lat, lon)),

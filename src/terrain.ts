@@ -238,7 +238,9 @@ export function makeTerrain(earth: T.Texture) {
     const span = short * 2 * radius
     if (!world || span >= 1650) return null
     const tile = grids.get(tileKey(lat, lon)) || world
-    const local = grids.get(regionAt(lat, lon)?.key || '') || world
+    // Keep detailed imagery bound until its entire footprint has left the
+    // tilted frame. Dropping it at the center boundary causes a visible flash.
+    const local = grids.get(regionAt(lat, lon, Math.max(0.6, long * degrees * 2.7))?.key || '') || world
     const elevation = (x: number, y: number) => {
       let a = heightAt(world, x, y)
       if (tile !== world) a = heightAt(tile, x, y, a)

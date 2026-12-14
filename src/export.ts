@@ -17,7 +17,7 @@ export async function renderMovie(
   signal: AbortSignal,
   update: (p: number) => void,
 ) {
-  const route = itinerary(stops),
+  const route = itinerary(stops,config),
     canvas = document.createElement('canvas')
   const wide = aspect(config) > 1,
     long = quality === 1080 ? 1920 : 1280

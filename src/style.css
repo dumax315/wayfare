@@ -1084,3 +1084,99 @@ video {
   color: white;
   border-radius: 8px;
 }
+
+.leg-divider {
+  height: 14px;
+  width: 1px;
+  background: #dee4ef;
+  margin: 0 8px 0 5px;
+}
+.speed {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: #4f5f78;
+  font-weight: 550;
+  border-radius: 8px;
+  height: 31px;
+  padding: 0 8px;
+}
+.speed.adjusted,
+.speed:hover,
+.speed:focus-within {
+  color: var(--blue);
+  background: #edf3ff;
+}
+.speed:focus-within {
+  outline: 2px solid #89aeff;
+}
+.speed svg {
+  width: 15px;
+  height: 15px;
+  color: var(--blue);
+}
+.speed svg:last-of-type {
+  width: 13px;
+  color: #79869c;
+}
+.speed select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 16px;
+}
+.leg-time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #65728a;
+  white-space: nowrap;
+  margin: 0 11px 0 auto;
+}
+.dropdown.durations {
+  display: grid;
+  grid-template-columns: repeat(2, 90px);
+  max-height: min(268px, 65dvh);
+  overflow: auto;
+  gap: 2px;
+}
+.durations button[aria-pressed='true'] {
+  color: var(--blue);
+  background: #edf3ff;
+}
+.stage.vertical {
+  background: radial-gradient(ellipse at center, #122445, #060c1b 70%);
+}
+.stage canvas.portrait {
+  box-shadow: 0 12px 70px #02071099;
+}
+@media (max-width: 800px) {
+  .stage.vertical:not(.expanded) {
+    height: clamp(374px, 55dvh, 550px);
+  }
+  .dropdown.durations {
+    left: -50px;
+  }
+}
+@media (max-width: 390px) {
+  .leg-divider {
+    margin: 0 3px;
+  }
+  .leg-time {
+    margin-right: 6px;
+    font-size: 11px;
+  }
+  .speed {
+    gap: 4px;
+    padding: 0 5px;
+  }
+  .travel {
+    gap: 4px;
+  }
+}

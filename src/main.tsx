@@ -1,7 +1,8 @@
-import { useEffect, useState, useRef, type ReactNode } from 'react'
+import { useEffect, useState, useRef, useMemo, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   CircleHelp,
+  Gauge,
   Download,
   MoreHorizontal,
   Plus,
@@ -36,6 +37,9 @@ import {
 import {
   type Place,
   type Stop,
+  speeds,
+  type Speed,
+  tripTiming,
   modes,
   limit,
   sample,
@@ -118,7 +122,8 @@ function Picker({ stop, choose, ready }: { stop?: Stop; choose: (s: Stop) => voi
         ...(stop ? [stop.place] : []),
         ...sample.map((s) => s.place).filter((p) => p[0] !== stop?.place[0]),
       ]
-  const submit = (p: Place) => choose({ place: p, date, mode: stop?.mode || 'Flight' })
+  const submit = (p: Place) =>
+    choose({ place: p, date, mode: stop?.mode || 'Flight', speed: stop?.speed ?? 1 })
   return (
     <>
       <div className="search">
@@ -287,6 +292,7 @@ function Exporter({
 function App() {
   const [stops, change] = useState<Stop[]>(saved.stops),
     [config, setConfig] = useState({ ...defaults, ...saved.config })
+  const timing = useMemo(() => tripTiming(stops, config), [stops, config.seconds, config.summary])
   const [renderer, setRenderer] = useState<Renderer>(),
     [ready, places] = useState('loading')
   const [modal, show] = useState(''),
@@ -568,6 +574,36 @@ function App() {
                                 </div>
                               )}
                             </div>
+                            <span className="leg-divider" />
+                            <label
+                              className={'speed ' + ((s.speed ?? 1) !== 1 ? 'adjusted' : '')}
+                              title="Speed relative to other legs. The total video length stays fixed."
+                            >
+                              <Gauge />
+                              {s.speed ?? 1}×
+                              <ChevronDown />
+                              <select
+                                aria-label={'Speed to ' + p[0] + ' (leg ' + i + ')'}
+                                value={s.speed ?? 1}
+                                onChange={(e) =>
+                                  update(i, { ...s, speed: Number(e.target.value) as Speed })
+                                }
+                              >
+                                {speeds.map((speed) => (
+                                  <option key={speed} value={speed}>
+                                    {speed}×
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <span
+                              className="leg-time"
+                              title={timing.frames[i - 1] + ' frames at 30 fps'}
+                            >
+                              {timing.frames[i - 1] < 3
+                                ? timing.frames[i - 1] + 'f'
+                                : (timing.frames[i - 1] / 30).toFixed(1) + 's'}
+                            </span>
                           </div>
                         )}
                         <div className="entry">
@@ -719,7 +755,9 @@ function App() {
           <h3>1. Build your route</h3>
           <p>
             Select a sample city to change it, or clear the example in the itinerary menu. Add dates,
-            drag stops to reorder, and choose how you traveled between them.
+            drag stops to reorder, and choose how you traveled between them. A slower speed gives that
+            leg more time within the selected duration. Changing every speed by the same factor leaves
+            the timing unchanged.
           </p>
           <h3>2. Preview your journey</h3>
           <p>
@@ -729,8 +767,9 @@ function App() {
           </p>
           <h3>3. Download your video</h3>
           <p>
-            Choose a format and duration, then select Export video. Keep the tab open while it renders.
-            Use a modern browser with WebGL 2 and WebCodecs.
+            New projects start in portrait (9:16) for Reels. Choose a duration up to one minute, then
+            select Export video. Keep the tab open while it renders. Use a modern browser with WebGL 2
+            and WebCodecs.
           </p>
           <p className="privacy">
             <ShieldCheck />

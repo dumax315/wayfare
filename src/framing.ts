@@ -1,5 +1,4 @@
-// Distances and projected spans are in km. Blend the log of the zoom so
-// crossing from a trek to a long flight never snaps the camera scale.
+// Distances and projected spans are in km.
 export const radius = 6371.0088
 export function ease(x: number) {
   x = Math.min(1, Math.max(0, x))
@@ -12,36 +11,82 @@ export function localZoom(km: number, detail = 1) {
   return Math.exp(Math.log(globe) + (Math.log(local) - Math.log(globe)) * ease((2400 - km) / 1750))
 }
 
-export function legZoom(
-  legs: { length: number }[],
-  i: number,
-  fraction: number,
-  detail: number,
-  seconds = 1,
-) {
-  // In a rapid sequence, spread big scale changes over nearby legs instead
-  // of diving to street level for a handful of frames between two flights.
-  const tempo = ease((0.65 - seconds) / 0.48)
-  const target = (j: number) => {
-    let z = localZoom(legs[j].length, detail)
-    if (!tempo) return z
-    for (let d = 1; d <= 4; d++) {
-      const factor = Math.exp((7 - 5.25 * tempo) * d)
-      for (const leg of [legs[j - d], legs[j + d]]) {
-        if (leg) z = Math.min(z, localZoom(leg.length, detail) * factor)
-      }
+// Plan once in wall-clock time. The viewer perceives a doubling at any
+// altitude as the same motion, so all filtering operates on log(scale).
+type Shot = { length: number; weight: number }
+const hz = 120
+const maxRate = 3.55
+
+// A compact, symmetric filter looks both ahead and behind. A causal spring
+// would lag the plane and produce different views after a timeline scrub.
+function soften(source: Float64Array, seconds: number) {
+  const n = Math.ceil(hz * seconds)
+  const weights = Array.from({ length: 2 * n + 1 }, (_, j) => (1 - ((j - n) / n) ** 2) ** 3)
+  const sum = weights.reduce((a, b) => a + b)
+  const last = source.length - 1
+  return source.map((_, i) => {
+    let value = 0
+    for (let j = 0; j < weights.length; j++)
+      value += weights[j] * source[Math.max(0, Math.min(last, i + j - n))]
+    return value / sum
+  })
+}
+
+export const introDuration = (duration: number) => Math.min(1, duration * 0.22)
+
+export function planZoom(legs: Shot[], overview: number, detail: number, duration: number, end: number) {
+  if (!legs.length) return () => overview
+  const n = Math.ceil(end * hz)
+  const base = Math.log(overview)
+  const raw = new Float64Array(n + 1)
+  const ceiling = new Float64Array(n + 1).fill(Infinity)
+  const unit = duration / legs.reduce((sum, l) => sum + l.weight, 0)
+  let stop = 0
+  for (const leg of legs) {
+    const start = stop
+    stop += leg.weight * unit
+    const level = Math.log(localZoom(leg.length, detail))
+    for (let i = Math.round(start * hz); i < Math.round(stop * hz); i++) {
+      raw[i] = level
+      // Give long crossings room at their midpoint. Near the endpoints
+      // the camera can start tracking the adjacent local journey.
+      const phase = (i / hz - start) / (stop - start)
+      ceiling[i] = level + 0.45 + 1.1 * (2 * phase - 1) ** 2
     }
-    return z
   }
-  const z = target(i)
-  const j = i + (fraction < 0.5 ? -1 : 1)
-  if (!legs[j]) return z
-  const other = target(j)
-  // Favor the wider shot at the shared endpoint of mismatched legs.
-  const joint = Math.min(Math.sqrt(z * other), Math.min(z, other) * (1.23 + 0.8 * tempo))
-  const u = Math.abs(fraction - 0.5) * 2
-  const blend = ease((u - 0.19) / 0.81) * (1 - tempo) + tempo * u * u
-  return z * Math.pow(joint / z, blend)
+  raw.fill(raw[Math.round(duration * hz) - 1], Math.round(duration * hz))
+  // Suppress brief changes of scale before limiting the approach to the
+  // next wider shot. A second pass rounds the resulting changes of speed.
+  const path = soften(raw, 0.49)
+  const lead = introDuration(duration)
+  for (let i = 0; i <= n; i++) {
+    const t = i / hz
+    const intro = ease(t / lead)
+    const outro = ease((end - t) / (end - duration))
+    // Leave headroom for the traveler on a long leg flanked by close-ups.
+    path[i] = Math.min(path[i], ceiling[i])
+    path[i] = base + (path[i] - base) * intro * outro
+  }
+  const smoothing = 0.34
+  const pad = Math.ceil(smoothing * hz)
+  path.fill(base, 0, pad + 1)
+  path.fill(base, n - pad)
+  const step = maxRate / hz
+  // Keep both endpoints at rest, even when Wide requests a lower zoom
+  // than the initial regional overview.
+  for (let i = pad; i <= n - pad; i++) {
+    const reach = step * Math.min(i - pad, n - pad - i)
+    path[i] = Math.max(path[i], base - reach)
+  }
+  for (let i = 1; i <= n; i++) path[i] = Math.min(path[i], path[i - 1] + step)
+  for (let i = n - 1; i >= 0; i--) path[i] = Math.min(path[i], path[i + 1] + step)
+  const scale = soften(path, smoothing)
+  return (time: number) => {
+    if (time <= 0 || time >= end) return overview
+    const x = time * hz,
+      i = Math.floor(x)
+    return Math.exp(scale[i] + (x - i) * (scale[i + 1] - scale[i]))
+  }
 }
 export function tileKey(lat: number, lon: number) {
   const x = Math.floor(((((lon + 180) % 360) + 360) % 360) / 30)
@@ -52,12 +97,12 @@ export const regions = [
   { key: 'kii', left: 135.025, top: 34.96, width: 1.125, height: 1.58 },
   { key: 'alishan', left: 120.11, top: 23.99, width: 0.94, height: 1.35 },
 ]
-export function regionAt(lat: number, lon: number) {
+export function regionAt(lat: number, lon: number, margin = 0.6) {
   return regions.find(
     (r) =>
-      lon >= r.left - 0.6 &&
-      lon <= r.left + r.width + 0.6 &&
-      lat <= r.top + 0.6 &&
-      lat >= r.top - r.height - 0.6,
+      lon >= r.left - margin &&
+      lon <= r.left + r.width + margin &&
+      lat <= r.top + margin &&
+      lat >= r.top - r.height - margin,
   )
 }

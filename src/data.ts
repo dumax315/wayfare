@@ -1,7 +1,13 @@
 export const modes = ['Flight', 'Train', 'Drive', 'Hike', 'Ferry', 'Bus', 'Bike'] as const
 export type Mode = (typeof modes)[number]
 export type Place = [string, string, number, number, string?, string?, string?]
-export type Stop = { place: Place; date: string; mode: Mode }
+export const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4, 5] as const
+export type Speed = (typeof speeds)[number]
+export type Stop = { place: Place; date: string; mode: Mode; speed?: Speed }
+export const durations = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60] as const
+export function timeLabel(seconds: number) {
+  return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
+}
 export const limit = 120
 export const sample: Stop[] = [
   { place: ['New York', 'US', 40.7128, -74.006, 'NY'], mode: 'Flight', date: '2026-05-03' },
@@ -28,6 +34,37 @@ export function km(a: Place, b: Place) {
   return 12742.0176 * Math.asin(Math.sqrt(Math.min(1, h)))
 }
 export const distance = (s: Stop[]) => s.slice(1).reduce((sum, b, i) => sum + km(s[i].place, b.place), 0)
+// Speeds are relative. Reserve the end card and pullback, then divide the
+// remaining frames in proportion to distance-weighted travel time / speed.
+export function tripTiming(stops: Stop[], { seconds, summary }: { seconds: number; summary: boolean }) {
+  const end = seconds - (summary ? 0.5 : 0)
+  const weights = stops.slice(1).map((stop, i) => {
+    const length = km(stops[i].place, stop.place)
+    const speed = speeds.includes(stop.speed ?? 1) ? (stop.speed ?? 1) : 1
+    return (1 + 0.48 * Math.min(1, Math.sqrt(length / 8800))) / speed
+  })
+  const budget = Math.max(weights.length, Math.round(30 * (end - Math.min(1.25, end * 0.13))))
+  if (budget === weights.length) return { end, duration: budget / 30, frames: weights.map(() => 1) }
+  // Keep every leg visible, even with 119 legs packed into five seconds.
+  // Redistribute sub-frame shares before rounding cumulative boundaries.
+  let available = budget,
+    total = weights.reduce((a, b) => a + b, 0)
+  for (const w of [...weights].sort((a, b) => a - b)) {
+    if (w * available >= total) break
+    available--
+    total -= w
+  }
+  let elapsed = 0,
+    previous = 0
+  const frames = weights.map((w) => {
+    elapsed += Math.max(1, (w * available) / total)
+    const next = Math.round(elapsed),
+      frames = next - previous
+    previous = next
+    return frames
+  })
+  return { end, duration: budget / 30, frames }
+}
 export const fmt = (x: number) => Math.round(x).toLocaleString('en-US')
 
 const norm = (s: string) =>
@@ -158,6 +195,8 @@ YYYY-MM-DD | City, two-letter country code | Travel mode
 
 Use Start for the first line. Each subsequent mode is how I arrived from the previous stop. Choose Flight, Train, Drive, Hike, Ferry, Bus or Bike. If I give a specific airport, use its three-letter IATA code, optionally followed by the country code (for example JFK, US). If a date is unknown, leave that field empty and keep both pipes. Include the return home if specified. Omit accommodation names, street addresses, booking numbers and personal details. For a place outside the city index, use Name @ latitude,longitude with decimal coordinates I provide.
 
+If I request a speed for a leg, append a fourth field to the destination line, for example | 2x. Otherwise omit it. Supported speeds are ${speeds.map((s) => s + 'x').join(', ')}.
+
 Example output:
 ${exampleText}
 
@@ -165,12 +204,13 @@ My travel notes:
 [Paste your notes here]`
 export const toText = (s: Stop[]) =>
   s
-    .map(({ place: p, date, mode }, i) =>
+    .map(({ place: p, date, mode, speed }, i) =>
       [
         date,
         p[5] ||
           (p[1] ? [p[0], p[4], p[1]].filter(Boolean).join(', ') : p[0] + ' @ ' + p[2] + ',' + p[3]),
         i ? mode : 'Start',
+        ...(i && speed && speed !== 1 ? [speed + 'x'] : []),
       ].join(' | '),
     )
     .join('\n')
@@ -192,7 +232,12 @@ export function parse(text: string): Stop[] {
     const fail = (m: string) => {
       throw Error('Stop ' + (i + 1) + ' — ' + m)
     }
-    if (fields.length !== 1 && fields.length !== 3) fail('Use date | place | mode.')
+    if (![1, 3, 4].includes(fields.length)) fail('Use date | place | mode with an optional speed.')
+    const speedText = (fields[3] || '1').replace(/\s*[x×]$/i, '')
+    const speed = speeds.find((value) => value === Number(speedText))
+    if (!speed || !/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(speedText))
+      fail('Choose a supported speed from 0.25x to 5x.')
+    if (!i && speed !== 1) fail('Set speed on the destination, after the start.')
     if (
       date &&
       (!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
@@ -204,6 +249,6 @@ export function parse(text: string): Stop[] {
     if (!mode && !(i === 0 && method?.toLowerCase() === 'start')) fail('Use ' + modes.join(', ') + '.')
     const p = search(place, true)[0]
     if (!p) fail('Cannot find “' + place + '”. Try a city, IATA code or Name @ lat,lon.')
-    return { place: p, date, mode: mode || 'Flight' }
+    return { place: p, date, mode: mode || 'Flight', speed: speed ?? 1 }
   })
 }

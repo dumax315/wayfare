@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { legZoom, localZoom, radius, tileKey, regionAt, regions } from '../src/framing.ts'
+import { planZoom, localZoom, radius, tileKey, regionAt, regions } from '../src/framing.ts'
 
 test('a short hike fills a local frame while long flights keep their globe view', () => {
   const span = radius / (0.459 * localZoom(2))
@@ -11,18 +11,42 @@ test('a short hike fills a local frame while long flights keep their globe view'
   assert.ok(localZoom(8000) < 1.4)
   assert.ok(Number.isFinite(localZoom(0)))
 })
-test('the camera uses the same scale on either side of every stop', () => {
-  const legs = [8000, 70, 3, 20, 2, 6000].map((length) => ({ length }))
-  for (const seconds of [0.23, 1, 4])
-    for (const detail of [0.65, 1, 1.35]) {
-      for (let i = 1; i < legs.length; i++) {
-        assert.ok(
-          Math.abs(legZoom(legs, i - 1, 1, detail, seconds) - legZoom(legs, i, 0, detail, seconds)) <
-            1e-6,
-        )
+const shots = (lengths) =>
+  lengths.map((length) => ({ length, weight: 1 + 0.48 * Math.min(1, Math.sqrt(length / 8800)) }))
+
+test('zoom has bounded speed and acceleration for mixed and regional routes', () => {
+  for (const [lengths, overview] of [
+    [[8000, 70, 3, 20, 2, 6000], 1],
+    [[2, 1, 3], 1200],
+    [Array.from({ length: 120 }, (_, i) => (i % 7 === 0 ? 8200 : 3)), 1],
+    [[8, 7400, 2, 1], 1],
+  ])
+    for (const end of [4.5, 14.5, 30])
+      for (const detail of [0.65, 1, 1.35]) {
+        const zoom = planZoom(shots(lengths), overview, detail, end - Math.min(1.25, end * 0.13), end)
+        assert.equal(zoom(0), overview)
+        assert.equal(zoom(end + 0.2), overview)
+        let velocity = 0
+        for (let f = 1; f <= end * 30; f++) {
+          const v = Math.log(zoom(f / 30) / zoom((f - 1) / 30))
+          assert.ok(Math.abs(v) < Math.log(1.13))
+          assert.ok(Math.abs(v - velocity) < 0.03)
+          velocity = v
+        }
+        assert.ok(Math.abs(velocity) < 0.001)
       }
-    }
-  assert.ok(legZoom(legs, 1, 0.5, 1, 0.23) < legZoom(legs, 1, 0.5, 1, 2))
+})
+test('a run of short legs retains detail and scrubbing is reproducible', () => {
+  const zoom = planZoom(shots([9000, 4, 6, 4, 5, 7, 5000]), 1, 1, 13.25, 14.5)
+  const close = zoom(6.5)
+  assert.ok(close > 700)
+  assert.ok(zoom(1) < 3 && zoom(12) < 3)
+  assert.equal(zoom(6.5), close)
+  assert.equal(planZoom([], 1, 1, 4, 5)(2), 1)
+})
+test('brief changes in distance do not cause a single-leg punch in', () => {
+  const fast = planZoom(shots([7000, 2, 6500]), 1, 1, 0.9, 2)
+  assert.ok(fast(0.45) < 4)
 })
 test('DEM tiles cover both poles and wrap across the date line', () => {
   assert.equal(tileKey(90, -180), '0')

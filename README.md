@@ -8,8 +8,14 @@ Turn a list of places into a downloadable animated globe. Wayfare is a static Re
 
 1. Open the itinerary menu and choose **Clear itinerary** to start fresh, or click a sample city to edit it. Search cities and IATA airport codes. For other places type a name and decimal coordinates such as `Mt Fuji @ 35.36,138.73`.
 2. Set the transport between stops and optionally add arrival dates. Drag the grip to reorder stops or click it to move one step. The list order determines playback. Dates are captions.
-3. Choose landscape, portrait or square and a duration from 5 to 30 seconds. Use **Customize** to change local zoom, 3D terrain, line color, labels and the half-second end card. Dragging the globe changes the inspection view only.
+3. New projects open in 9:16 portrait for Instagram Reels. Choose portrait, landscape or square and a duration from 5 to 60 seconds in five-second steps. Use **Customize** to change local zoom, 3D terrain, line color, labels and the half-second end card. Dragging the globe changes the inspection view only.
 4. Press play, then **Export video → Create video**. Keep the tab open until you can click **Download**. Choose 720p on lower-memory devices. Downloads are silent, 30 fps, up to 1080p. MP4/H.264 is preferred, with WebM fallback when supported.
+
+## Leg speeds
+
+Use the multiplier beside each transport mode. The default is 1×. Slower speeds give a leg more time within the chosen video duration. At equal distances, a 0.5× leg takes about twice as long as a 1× leg. The editor shows the resulting time next to each selector. Very short legs display a frame count. Every leg gets at least one frame.
+
+Speeds are relative. To slow down the entire route or change the length of a single-leg trip, change the video duration. You can also add an optional fourth field when pasting text, such as `2026-05-06 | London, GB | Flight | 1.5x`. Changing a stop keeps its speed, and copying the route as text includes non-default speeds.
 
 ## Text and AI import
 
@@ -40,7 +46,7 @@ No database, background queue, VPS, hosted rendering or metered API is required.
 
 ## Camera and elevation
 
-Short trips open on a local view. During playback and export, the camera follows the route and tilts toward the landscape as it gets closer. **Customize → Local zoom** offers Wide, Close (default) and Extra close. Disable **3D terrain** for a top-down view. In fast sequences the camera spreads large changes of scale over several legs.
+Short trips open on a local view. During playback and export, the camera follows the route and tilts toward the landscape as it gets closer. **Customize → Local zoom** offers Wide, Close (default) and Extra close. Disable **3D terrain** for a top-down view. The camera anticipates scale changes across the full timeline and eases the pan and zoom through consecutive stops. On short timelines, isolated local legs may stay wider to keep transitions smooth.
 
 The terrain renderer displaces a Three.js grid using elevation data. The route, icons and place markers are projected into that view. Vertical relief is exaggerated for readability. Terrain is illustrative and the path between stops remains a direct approximation.
 
