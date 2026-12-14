@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { makeTerrain } from './terrain'
 import { introDuration, planZoom, radius, terrainSpan } from './framing'
-import { distance, fmt, formatDate, km, label, tripTiming, type Place, type Stop } from './data'
+import { distance, fmt, formatDate, legDistance, label, tripTiming, type Place, type Stop } from './data'
 export type Config = {
   ratio: '16:9' | '9:16' | '1:1'
   seconds: number
@@ -44,13 +44,30 @@ function travel(a: T.Vector3, b: T.Vector3, t: number) {
     axis.crossVectors(a, Math.abs(a.y) > 0.99 ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 1, 0))
   return a.clone().applyAxisAngle(axis.normalize(), a.angleTo(b) * clamp(t))
 }
+// Keep the car, camera, and trailing line on the same polyline. Progress is
+// measured in kilometers so dense junctions do not slow the car down.
+function segmentAt(fractions: number[], t: number) {
+  let lo = 0,
+    hi = fractions.length
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1
+    if (fractions[mid] <= t) lo = mid
+    else hi = mid
+  }
+  return lo
+}
 export function itinerary(stops: Stop[], config: Pick<Config, 'seconds' | 'summary'>) {
   const timing = tripTiming(stops, config)
   const points = stops.map((s) => location(s.place))
   let center = points.reduce((v, p) => v.add(p), new T.Vector3()).normalize()
   if (center.length() < 0.5) center = points[0] || point(24, -22)
   if (points.length > 1 && center.dot(points[0]) < 0.18) center = travel(points[0], points[1], 0.5)
-  const spread = Math.max(0, ...points.map((p) => center.angleTo(p)))
+  let spread = Math.max(0, ...points.map((p) => center.angleTo(p)))
+  for (const stop of stops)
+    if (stop.mode === 'Drive' && stop.road) {
+      for (const [lat, lon] of stop.road.points)
+        spread = Math.max(spread, center.angleTo(point(lat, lon)))
+    }
   const regional = points.length > 1 && spread < 0.22 && spread > 0
   const overviewZoom = regional ? Math.min(1450, 0.51 / spread) : 1
   // Frame the first crossing and leave space for the route over the horizon.
@@ -66,16 +83,35 @@ export function itinerary(stops: Stop[], config: Pick<Config, 'seconds' | 'summa
   const legs = stops.slice(1).map((dest, i) => {
     const a = points[i],
       b = points[i + 1],
-      length = km(stops[i].place, dest.place)
+      length = legDistance(stops[i], dest)
     const height = dest.mode === 'Flight' ? Math.min(0.2, length / 36000) : 0
-    const path = (t: number) => travel(a, b, t).multiplyScalar(1 + height * Math.sin(Math.PI * t))
-    const samples = Array.from({ length: 97 }, (_, k) => path(k / 96))
+    const road = dest.mode === 'Drive' ? dest.road : undefined
+    const fractions = road
+      ? road.at.map((d) => d / length)
+      : Array.from({ length: 97 }, (_, k) => k / 96)
+    const arc = (t: number) => travel(a, b, t).multiplyScalar(1 + height * Math.sin(Math.PI * t))
+    const samples = road ? road.points.map(([lat, lon]) => point(lat, lon)) : fractions.map(arc)
+    const path = road
+      ? (t: number) => {
+          if (t <= 0) return a.clone()
+          if (t >= 1) return b.clone()
+          const j = segmentAt(fractions, t)
+          return travel(
+            samples[j],
+            samples[j + 1],
+            (t - fractions[j]) / (fractions[j + 1] - fractions[j]),
+          )
+        }
+      : arc
+    const ground = road ? path : (t: number) => travel(a, b, t)
     return {
       a,
       b,
       length,
       path,
       samples,
+      ground,
+      fractions,
       dest,
       weight: timing.frames[i],
     }
@@ -115,11 +151,11 @@ function planCamera(route: Route, detail: number, duration: number, end: number)
       const at = clamp(time + k * 0.034, 0, duration)
       const { leg, t } = positionAt(route, at, duration)
       const weight = (1 - (k / 9) ** 2) ** 3
-      focus.addScaledVector(travel(leg.a, leg.b, t), weight)
+      focus.addScaledVector(leg.ground(t), weight)
     }
     focus.normalize()
     const { leg, t } = positionAt(route, time, duration)
-    const traveler = travel(leg.a, leg.b, t)
+    const traveler = leg.ground(t)
     // Limit the lead in screen space while looking around a bend.
     const offset = (traveler.angleTo(focus) * zoom) / 0.52
     const follow = travel(traveler, focus, offset < 1e-6 ? 1 : Math.tanh(offset) / offset)
@@ -345,7 +381,7 @@ export async function createRenderer() {
       c.globalAlpha = overview || j === index ? 1 : 0.74
       c.beginPath()
       let visible = false
-      const last = !overview && j === index ? Math.floor(t * 96) : 96
+      const last = !overview && j === index ? segmentAt(l.fractions, t) : l.samples.length - 1
       // Cull distant paths before canvas tessellates their strokes.
       if (
         zoom > 10 &&
@@ -356,7 +392,7 @@ export async function createRenderer() {
         continue
       }
       for (let i = 0; i <= last; i++) {
-        const p = onLeg(l.samples[i], j, i / 96)
+        const p = onLeg(l.samples[i], j, l.fractions[i])
         if (p.z < 0) {
           visible = false
           continue
@@ -365,7 +401,7 @@ export async function createRenderer() {
         else c.moveTo(p.x, p.y)
         visible = true
       }
-      if (last < 96 && active && visible && active.z > 0) c.lineTo(active.x, active.y)
+      if (last < l.samples.length - 1 && active && visible && active.z > 0) c.lineTo(active.x, active.y)
       if (l.dest.mode === 'Hike') c.setLineDash([3 * scale, 5 * scale])
       c.strokeStyle = 'rgba(6,10,25,.6)'
       c.lineWidth = 4.8 * scale

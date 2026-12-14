@@ -1218,3 +1218,14 @@ video {
     gap: 6px;
   }
 }
+.drive-mode {
+  display: grid;
+  text-align: left;
+  line-height: 1.1;
+  gap: 2px;
+}
+.drive-mode small {
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 500;
+}

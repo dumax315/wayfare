@@ -56,13 +56,21 @@ npm run dev
 
 Run `npm run build` and serve `dist/` from a static HTTPS host. `npm run preview` serves the production build locally. Relative asset paths support deployment under a repository subpath. Maintainers with push access can publish the built files to the gh-pages branch with `npm run deploy`. Configure GitHub Pages to serve that branch from its root.
 
-No database, background queue, VPS, hosted rendering or metered API is required. This site needs WebGL 2, a secure context (HTTPS or localhost) and a compatible WebCodecs encoder. Playback and export speed depend on the device. The project supports up to 120 stops. Route lines show direct great-circle approximations even for ground travel. They are not directions. Exact coverage varies by city and airport. Small settlements and trail sections use representative points. For a precise point use decimal coordinates.
+No database, background queue, VPS, hosted rendering or metered API is required. This site needs WebGL 2, a secure context (HTTPS or localhost) and a compatible WebCodecs encoder. Playback and export speed depend on the device. The project supports up to 120 stops. Exact coverage varies by city and airport. Small settlements and trail sections use representative points. For a precise point use decimal coordinates.
+
+## Driving routes
+
+Select **Drive** on the destination row. When stops are at least 25 km apart in a straight line, Wayfare looks for a plausible highway route in the browser. **Roads** means the car, route line, camera and distance counter follow the estimated route in preview and export. **Direct** means the trip is short, the road file was unavailable or the planner found no suitable connection. Other modes use great-circle arcs.
+
+The browser downloads a 3.7 MB world road network on the first eligible drive. A web worker searches it locally, favoring major highways and joining each pin to a nearby road. The network simplifies bends and junctions, omits many local roads and ignores one-way restrictions, closures and traffic. Use it for animation only.
+
+The built graph is included in the repository. To regenerate it, install NumPy, SciPy, Shapely 2 and pyshp in Python 3, download [Natural Earth Roads](https://naturalearth.s3.amazonaws.com/10m_cultural/ne_10m_roads.zip) and run `python scripts/build-roads.py path/to/ne_10m_roads.zip` from the repository root.
 
 ## Camera and elevation
 
 Short trips open on a local view. During playback and export, the camera follows the route and tilts toward the landscape as it gets closer. **Customize → Local zoom** offers Wide, Close (default) and Extra close. Disable **3D terrain** for a top-down view. The camera anticipates scale changes across the full timeline and eases the pan and zoom through consecutive stops. On short timelines, isolated local legs may stay wider to keep transitions smooth.
 
-The terrain renderer displaces a Three.js grid using elevation data. The route, icons and place markers are projected into that view. Vertical relief is exaggerated for readability. Terrain is illustrative and the path between stops remains a direct approximation.
+The terrain renderer displaces a Three.js grid using elevation data. The route, icons and place markers are projected into that view. Vertical relief is exaggerated for readability. Terrain is illustrative.
 
 The app serves its own elevation tiles. The global layer uses [NOAA ETOPO 2022](https://www.ncei.noaa.gov/products/etopo-global-relief-model) at 60 arc seconds, about 1.85 km north to south. The Kii Peninsula and Alishan have regional elevation grids at roughly 60 m and higher-detail Sentinel imagery. San Francisco Bay has a roughly 30 m elevation grid and three levels of imagery. A compressed outer mosaic covers the horizon in tilted views. The central Bay uses a sharper satellite layer, and central San Francisco adds aerial imagery at roughly 4 m per pixel for close-ups. Local detail varies, especially on very short legs outside those regions. Preview and export share the same renderer. Up to eight 30° tiles with 4° margins are loaded per itinerary, plus any applicable regional layers. Other locations use the coarser global grid. If elevation data is unavailable, the map still zooms using the satellite layer.
 
@@ -76,6 +84,7 @@ The editor stores the current stops and preferences in this browser’s local st
 
 ## Credits
 
+- [Natural Earth 1:10m Roads](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/roads/), public domain, simplified and converted to a highway graph.
 - [NASA Earth Observatory Blue Marble](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/) imagery, resized for the browser. Cloud mask derived from the [Three.js planet texture](https://threejs.org/examples/textures/planets/earth_clouds_1024.png).
 - [GeoNames cities15000](https://download.geonames.org/export/dump/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), filtered, reordered and rounded for local search. Airport data adapted from [OurAirports](https://ourairports.com/data/), public domain.
 - Regional points include adapted station locations from [MLIT Japan railway data](https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html) (CC BY 4.0). See [regional credits](public/notices.txt).

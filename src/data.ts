@@ -1,9 +1,10 @@
+import type { DrivePath } from './roads'
 export const modes = ['Flight', 'Train', 'Drive', 'Hike', 'Ferry', 'Bus', 'Bike'] as const
 export type Mode = (typeof modes)[number]
 export type Place = [string, string, number, number, string?, string?, string?, 'gps'?]
 export const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4, 5] as const
 export type Speed = (typeof speeds)[number]
-export type Stop = { place: Place; date: string; mode: Mode; speed?: Speed }
+export type Stop = { place: Place; date: string; mode: Mode; speed?: Speed; road?: DrivePath }
 export const durations = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60] as const
 export function timeLabel(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
@@ -33,13 +34,15 @@ export function km(a: Place, b: Place) {
     Math.cos(a[2] * r) * Math.cos(b[2] * r) * Math.sin(((b[3] - a[3]) * r) / 2) ** 2
   return 12742.0176 * Math.asin(Math.sqrt(Math.min(1, h)))
 }
-export const distance = (s: Stop[]) => s.slice(1).reduce((sum, b, i) => sum + km(s[i].place, b.place), 0)
+export const legDistance = (from: Stop, to: Stop) =>
+  to.mode === 'Drive' && to.road ? to.road.length : km(from.place, to.place)
+export const distance = (s: Stop[]) => s.slice(1).reduce((sum, b, i) => sum + legDistance(s[i], b), 0)
 // Speeds are relative. Reserve the end card and pullback, then divide the
 // remaining frames in proportion to distance-weighted travel time / speed.
 export function tripTiming(stops: Stop[], { seconds, summary }: { seconds: number; summary: boolean }) {
   const end = seconds - (summary ? 0.5 : 0)
   const weights = stops.slice(1).map((stop, i) => {
-    const length = km(stops[i].place, stop.place)
+    const length = legDistance(stops[i], stop)
     const speed = speeds.includes(stop.speed ?? 1) ? (stop.speed ?? 1) : 1
     return (1 + 0.48 * Math.min(1, Math.sqrt(length / 8800))) / speed
   })

@@ -23,12 +23,14 @@ export function Stage({
   setConfig,
   onReady,
   blocked,
+  planning,
 }: {
   stops: Stop[]
   config: Config
   setConfig: (c: Config) => void
   onReady: (r: Renderer) => void
   blocked: boolean
+  planning: boolean
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const stage = useRef<HTMLElement>(null)
@@ -49,7 +51,7 @@ export function Stage({
   )
   const ratio = aspect(config)
   const { seconds } = config
-  const enabled = !!renderer && stops.length >= 2 && !blocked && prepared === route
+  const enabled = !!renderer && stops.length >= 2 && !blocked && !planning && prepared === route
   useEffect(() => {
     if (!renderer) return
     let active = true
@@ -325,10 +327,10 @@ export function Stage({
           }))
         }}
       />
-      {renderer && prepared !== route && !blocked && (
+      {renderer && (planning || prepared !== route) && !blocked && (
         <div className="terrain-status">
           <LoaderCircle className="spin" />
-          Loading terrain
+          {planning ? 'Finding roads' : 'Loading terrain'}
         </div>
       )}
       {(!renderer || error) && (

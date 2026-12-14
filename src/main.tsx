@@ -58,6 +58,7 @@ import {
   toText,
   parse,
 } from './data'
+import { useDrives } from './useDrives'
 import { Stage } from './stage'
 import { worldCoverCredit } from './framing'
 import { defaults, type Renderer, type Config } from './globe'
@@ -388,7 +389,8 @@ function Exporter({
 function App() {
   const [stops, change] = useState<Stop[]>(saved.stops),
     [config, setConfig] = useState({ ...defaults, ...saved.config })
-  const timing = useMemo(() => tripTiming(stops, config), [stops, config.seconds, config.summary])
+  const { routed, planning, unavailable } = useDrives(stops)
+  const timing = useMemo(() => tripTiming(routed, config), [routed, config.seconds, config.summary])
   const [renderer, setRenderer] = useState<Renderer>(),
     [ready, places] = useState('loading')
   const [modal, show] = useState(''),
@@ -498,7 +500,7 @@ function App() {
           </button>
           <button
             className="primary export"
-            disabled={!renderer || stops.length < 2}
+            disabled={!renderer || stops.length < 2 || planning}
             onClick={() => dialog('export')}
           >
             <Download />
@@ -540,7 +542,7 @@ function App() {
             <div className="stats">
               {stops.length} {stops.length === 1 ? 'stop' : 'stops'}
               <i />
-              {fmt(distance(stops))} km
+              {planning ? 'Finding roads…' : fmt(distance(routed)) + ' km'}
             </div>
             <div className="choice">
               <button className={!paste ? 'on' : ''} onClick={() => tab(false)}>
@@ -649,11 +651,29 @@ function App() {
                             <div className="pop" data-popup>
                               <button
                                 className="travel"
+                                title={
+                                  s.mode === 'Drive'
+                                    ? routed[i].road
+                                      ? 'Approximate highway route · ' +
+                                        fmt(routed[i].road!.length) +
+                                        ' km'
+                                      : planning
+                                        ? 'Finding roads…'
+                                        : 'Direct line for a short or unmatched drive'
+                                    : undefined
+                                }
                                 aria-label={'Travel to ' + p[0]}
                                 onClick={() => toggle('leg' + i)}
                               >
                                 <Icon />
-                                {s.mode}
+                                {s.mode === 'Drive' ? (
+                                  <span className="drive-mode">
+                                    Drive
+                                    <small>{routed[i].road ? 'Roads' : planning ? '…' : 'Direct'}</small>
+                                  </span>
+                                ) : (
+                                  s.mode
+                                )}
                                 <ChevronDown />
                               </button>
                               {menu === 'leg' + i && (
@@ -784,11 +804,13 @@ function App() {
           </div>
           <div className="foot">
             {ai}
+            {unavailable && <small>Road data unavailable. Drives use direct lines.</small>}
             {!storeOK && <small>Local saving is unavailable in this browser.</small>}
           </div>
         </aside>
         <Stage
-          stops={stops}
+          stops={routed}
+          planning={planning}
           config={config}
           setConfig={setConfig}
           onReady={setRenderer}
@@ -864,8 +886,10 @@ function App() {
           <h3>2. Preview your journey</h3>
           <p>
             Press play or scrub the timeline. Drag the globe to explore. The camera resets to follow your
-            route during playback and export. Routes and distances use direct arcs, including ground
-            travel. Short trips zoom in automatically. Adjust local zoom and 3D terrain in Customize.
+            route during playback and export. Choose Drive for an estimated highway route between cities.
+            Roads are simplified and do not account for traffic, closures or turn restrictions. Drives
+            under 25 km, unmatched drives and other modes use direct arcs. Short trips zoom in
+            automatically. Adjust local zoom and 3D terrain in Customize.
           </p>
           <h3>3. Download your video</h3>
           <p>
@@ -909,7 +933,7 @@ function App() {
         </Dialog>
       )}
       {modal === 'export' && renderer && (
-        <Exporter renderer={renderer} config={config} stops={stops} close={close} />
+        <Exporter renderer={renderer} config={config} stops={routed} close={close} />
       )}
     </>
   )
