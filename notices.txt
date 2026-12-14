@@ -732,3 +732,13 @@ Bay Area landmark reference points
 Uber Headquarters Building 1 © OpenStreetMap contributors, via https://mapcarta.com/W1047709621
 OpenStreetMap data is available under the Open Database License https://www.openstreetmap.org/copyright
 Oaks Card Club https://yellowpages.swiss/company/65593/oaks-card-club-emeryville-san-francisco
+
+San Francisco Bay Area map layers
+Bay Area satellite mosaics contain modified Copernicus Sentinel data (2026).
+Sentinel-2 L2A true color tiles, 15 and 18 May 2026, reprojected to geographic coordinates.
+https://cds.climate.copernicus.eu/licences/ec-sentinel
+https://registry.opendata.aws/sentinel-2-l2a-cogs/
+San Francisco aerial imagery from USDA and USGS The National Map, USGS Imagery Only.
+https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer
+https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map
+Bay elevation grid adapted from Mapzen terrain tiles, credited above.
