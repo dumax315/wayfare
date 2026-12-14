@@ -751,3 +751,9 @@ Lake Erie, Taiwan and Kansai layers use resampled and color-mapped RGB and near-
 https://esa-worldcover.org/en/data-access
 https://creativecommons.org/licenses/by/4.0/
 Zanaga et al. (2022), ESA WorldCover 10 m 2021 v200. https://doi.org/10.5281/zenodo.7254221
+
+Road network
+Made with Natural Earth. Public domain.
+1:10m Roads, simplified and converted to a graph for browser routing.
+https://www.naturalearthdata.com/downloads/10m-cultural-vectors/roads/
+https://www.naturalearthdata.com/about/terms-of-use/
