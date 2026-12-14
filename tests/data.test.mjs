@@ -66,3 +66,39 @@ test('regional landmarks match accented and plain text spellings', () => {
   assert.equal(search('Chiayi, TW', true)[0][0], 'Chiayi City')
   assert.equal(search('Chiayi HSR, TW', true)[0][0], 'Chiayi HSR')
 })
+
+test('HTML spaces and escaped pipes work for local landmarks with blank dates', () => {
+  const route = parse(
+    [
+      'SFO',
+      '&#x20;\\| 16th St. Mission, US | Train',
+      '&nbsp;\\| Oaks Card Club, US | Train',
+      '&#32;| 16th Street Mission, US | Train',
+    ].join('\\\r\n'),
+  )
+  assert.deepEqual(route[1].place, route[3].place)
+  assert.equal(route[2].place[0], 'Oaks Card Club Emeryville')
+  assert.equal(route[1].date, '')
+  assert.equal(search('Uber HQ Mission Bay, US', true)[0][4], 'CA')
+  assert.deepEqual(parse(toText(route)), route)
+})
+
+test('named pins, bare GPS pairs and optional countries survive copying and reimport', () => {
+  const stops = parse(
+    'SFO → Park entrance, us @ +37.123456, −122.123456 → 0, 0 → Park entrance, US → London, GB @ 51.5,-.11',
+  )
+  assert.deepEqual(stops[1].place.slice(0, 4), ['Park entrance', 'US', 37.123456, -122.123456])
+  assert.deepEqual(stops[1].place, stops[3].place)
+  assert.deepEqual(stops[2].place, ['GPS pin', '', 0, 0])
+  assert.equal(stops[4].place[3], -0.11)
+  assert.deepEqual(parse(toText(stops)), stops)
+  assert.deepEqual(search('90, -180')[0], ['GPS pin', '', 90, -180])
+  assert.throws(() => parse('SFO → Park entrance, US'), /Stop 2/)
+})
+
+test('invalid coordinates identify the stop and do not fall back to a city', () => {
+  assert.throws(() => parse('JFK → Paris, FR @ -91, 10'), /Stop 2.*Latitude/)
+  assert.throws(() => parse('JFK → 10, 181'), /Stop 2.*Longitude/)
+  assert.throws(() => parse('Paris @ 10, → JFK'), /Stop 1.*decimal/)
+  assert.deepEqual(search('Paris @ 10,'), [])
+})

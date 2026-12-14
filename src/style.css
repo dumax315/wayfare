@@ -1180,3 +1180,41 @@ video {
     gap: 4px;
   }
 }
+.picker-choice {
+  margin-bottom: 20px;
+}
+.gps > label:not(.datefield) {
+  display: grid;
+  gap: 7px;
+  color: #42516d;
+  font-size: 13px;
+  font-weight: 550;
+  margin-top: 16px;
+}
+.gps input:not([type='date']) {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #d8deea;
+  background: #fbfcff;
+  color: #253146;
+  border-radius: 9px;
+  font-size: 16px;
+  font-weight: 400;
+}
+.gps small {
+  display: block;
+  margin-top: 6px;
+}
+.gps .datefield {
+  margin: 18px 0 0;
+}
+@media (max-width: 390px) {
+  .picker-choice button {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .gps .datefield {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}

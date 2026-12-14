@@ -46,6 +46,10 @@ import {
   exampleText,
   prompt,
   search,
+  gpsPlace,
+  isPin,
+  coordinates,
+  pinName,
   loadPlaces,
   country,
   formatDate,
@@ -116,6 +120,11 @@ function Picker({ stop, choose, ready }: { stop?: Stop; choose: (s: Stop) => voi
   const [q, set] = useState(''),
     [date, setDate] = useState(stop?.date || ''),
     [index, select] = useState(0)
+  const [gps, setGps] = useState(!!stop && isPin(stop.place))
+  const [name, setName] = useState(stop ? pinName(stop.place) : '')
+  const [point, setPoint] = useState(stop ? coordinates(stop.place) : '')
+  const [problem, setProblem] = useState('')
+  const lastQuery = useRef('')
   const results = q
     ? search(q)
     : [
@@ -126,71 +135,157 @@ function Picker({ stop, choose, ready }: { stop?: Stop; choose: (s: Stop) => voi
     choose({ place: p, date, mode: stop?.mode || 'Flight', speed: stop?.speed ?? 1 })
   return (
     <>
-      <div className="search">
-        <Search />
-        <input
-          data-focus
-          placeholder="City or airport code"
-          autoComplete="off"
-          value={q}
-          aria-label="Search places"
-          onChange={(e) => {
-            set(e.target.value)
-            select(0)
+      <div className="choice picker-choice">
+        <button className={!gps ? 'on' : ''} aria-pressed={!gps} onClick={() => setGps(false)}>
+          <Search />
+          Search
+        </button>
+        <button
+          className={gps ? 'on' : ''}
+          aria-pressed={gps}
+          onClick={() => {
+            if (!gps && q.trim() && q !== lastQuery.current) {
+              lastQuery.current = q
+              const match = results[0]
+              if (match && isPin(match)) {
+                setName(pinName(match))
+                setPoint(coordinates(match))
+              } else {
+                const [title, coords] = q.split('@')
+                setName(title.trim())
+                setPoint(coords?.trim() || '')
+              }
+              setProblem('')
+            }
+            setGps(true)
           }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && results[index]) submit(results[index])
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-              e.preventDefault()
-              const j = Math.max(
-                0,
-                Math.min(results.length - 1, index + (e.key === 'ArrowDown' ? 1 : -1)),
-              )
-              select(j)
-              document.getElementById('hit' + j)?.scrollIntoView({ block: 'nearest' })
+        >
+          <MapPin />
+          GPS coordinates
+        </button>
+      </div>
+      {gps ? (
+        <form
+          className="gps"
+          onChange={() => setProblem('')}
+          onSubmit={(event) => {
+            event.preventDefault()
+            try {
+              submit(gpsPlace(name, point))
+            } catch (e) {
+              setProblem((e as Error).message)
             }
           }}
-        />
-      </div>
-      <label className="datefield">
-        Arrival date (optional)
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-      </label>
-      <small>{q ? 'Search results' : stop ? 'Current stop and suggestions' : 'Suggestions'}</small>
-      <div className="results">
-        {results.map((p, i) => (
-          <button
-            key={i + p[0]}
-            id={'hit' + i}
-            className={index === i ? 'picked' : ''}
-            onClick={() => submit(p)}
-          >
-            <Flag key={p[1]} p={p} />
-            <div>
-              <strong>
-                {p[0]} {p[5] && ' · ' + p[5]}
-              </strong>
-              <span>
-                {p[6] ? p[6] + ', ' : p[4] ? p[4] + ', ' : ''}
-                {country(p[1])}
-              </span>
-            </div>
-            <Plus />
+        >
+          <label>
+            Place name (optional)
+            <input
+              data-focus
+              autoFocus
+              autoComplete="off"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="16th St. Mission, US"
+            />
+          </label>
+          <label>
+            Latitude, longitude
+            <input
+              required
+              autoComplete="off"
+              value={point}
+              onChange={(e) => setPoint(e.target.value)}
+              placeholder="37.765062, -122.419694"
+              aria-describedby="gps-help"
+            />
+          </label>
+          <small id="gps-help">
+            Paste decimal coordinates from a map. Use a minus sign for south or west.
+          </small>
+          {problem && (
+            <p className="error" role="alert">
+              {problem}
+            </p>
+          )}
+          <label className="datefield">
+            Arrival date (optional)
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </label>
+          <button className="primary wide" type="submit">
+            <MapPin />
+            {stop ? 'Save changes' : 'Add GPS stop'}
           </button>
-        ))}
-        {!results.length && (
-          <p>
-            {ready === 'loading'
-              ? 'Loading cities…'
-              : ready === 'failed'
-                ? 'The place index could not load. Reload or enter coordinates.'
-                : 'No match. Try another spelling, or enter coordinates below.'}
+        </form>
+      ) : (
+        <>
+          <div className="search">
+            <Search />
+            <input
+              data-focus
+              placeholder="City, airport code or landmark"
+              autoComplete="off"
+              value={q}
+              aria-label="Search places"
+              onChange={(e) => {
+                set(e.target.value)
+                select(0)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && results[index]) submit(results[index])
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  const j = Math.max(
+                    0,
+                    Math.min(results.length - 1, index + (e.key === 'ArrowDown' ? 1 : -1)),
+                  )
+                  select(j)
+                  document.getElementById('hit' + j)?.scrollIntoView({ block: 'nearest' })
+                }
+              }}
+            />
+          </div>
+          <label className="datefield">
+            Arrival date (optional)
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </label>
+          <small>{q ? 'Search results' : stop ? 'Current stop and suggestions' : 'Suggestions'}</small>
+          <div className="results">
+            {results.map((p, i) => (
+              <button
+                key={i + p[0]}
+                id={'hit' + i}
+                className={index === i ? 'picked' : ''}
+                onClick={() => submit(p)}
+              >
+                <Flag key={p[1]} p={p} />
+                <div>
+                  <strong>
+                    {p[0]} {p[5] && ' · ' + p[5]}
+                  </strong>
+                  <span>
+                    {isPin(p)
+                      ? coordinates(p)
+                      : (p[6] ? p[6] + ', ' : p[4] ? p[4] + ', ' : '') + country(p[1])}
+                  </span>
+                </div>
+                <Plus />
+              </button>
+            ))}
+            {!results.length && (
+              <p>
+                {ready === 'loading'
+                  ? 'Loading cities…'
+                  : ready === 'failed'
+                    ? 'The place index could not load. Reload or enter coordinates.'
+                    : 'No match. Choose GPS coordinates above to place this stop.'}
+              </p>
+            )}
+          </div>
+          <p className="hint">
+            You can also paste a name and coordinates here, like <b>Mt Fuji @ 35.36, 138.73</b>.
           </p>
-        )}
-      </div>
-      <p className="hint">
-        For any other location, type its name and coordinates, for example <b>Mt Fuji @ 35.36,138.73</b>.
-      </p>
+        </>
+      )}
     </>
   )
 }
@@ -519,8 +614,9 @@ function App() {
                   Replace itinerary <ArrowRight />
                 </button>
                 <p className="hint">
-                  Check the matched places after import. Add a country code to distinguish cities with
-                  the same name.
+                  For a custom stop, use <b>Name @ latitude, longitude</b>. For example
+                  <br />
+                  <b>| 16th St. Mission, US @ 37.765062, -122.419694 | Train</b>
                 </p>
               </div>
             ) : (
@@ -644,7 +740,7 @@ function App() {
                                 {p[0]}
                                 {p[5] ? ' · ' + p[5] : ''}
                               </strong>
-                              <span>{country(p[1])}</span>
+                              <span>{isPin(p) ? coordinates(p) : country(p[1])}</span>
                             </div>
                           </button>
                           <label className="date" title="Edit arrival date">
@@ -758,6 +854,11 @@ function App() {
             drag stops to reorder, and choose how you traveled between them. A slower speed gives that
             leg more time within the selected duration. Changing every speed by the same factor leaves
             the timing unchanged.
+          </p>
+          <p>
+            For a station, trailhead or other precise stop, choose <b>GPS coordinates</b> when adding or
+            editing a stop. You can also paste <b>Name, US @ latitude, longitude</b>. The country code is
+            optional. The coordinates stay in your browser and are included when you copy the itinerary.
           </p>
           <h3>2. Preview your journey</h3>
           <p>

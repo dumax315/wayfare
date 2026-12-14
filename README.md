@@ -11,6 +11,20 @@ Turn a list of places into a downloadable animated globe. Wayfare is a static Re
 3. New projects open in 9:16 portrait for Instagram Reels. Choose portrait, landscape or square and a duration from 5 to 60 seconds in five-second steps. Use **Customize** to change local zoom, 3D terrain, line color, labels and the half-second end card. Dragging the globe changes the inspection view only.
 4. Press play, then **Export video → Create video**. Keep the tab open until you can click **Download**. Choose 720p on lower-memory devices. Downloads are silent, 30 fps, up to 1080p. MP4/H.264 is preferred, with WebM fallback when supported.
 
+## GPS coordinates
+
+Choose **Add stop → GPS coordinates** or edit a stop to paste a decimal pair from a map. Latitude comes first. South and west are negative. Add an optional label and two-letter country code to control the name and flag. If you omit the label, the marker reads “GPS pin”.
+
+When pasting an itinerary, put coordinates in the place field. These formats also work in search.
+
+```text
+| SFO, US | Start
+| 16th St. Mission, US @ 37.765062, -122.419694 | Train
+| 37.77004, -122.38879 | Bike | 0.75x
+```
+
+Explicit coordinates override place search on that row. If a name has no match in the index, you can reuse an earlier custom point in the same import by repeating its name and country. **View as text** includes the coordinates of custom stops, so review the text before sharing. The editor does no external geocoding.
+
 ## Leg speeds
 
 Use the multiplier beside each transport mode. The default is 1×. Slower speeds give a leg more time within the chosen video duration. At equal distances, a 0.5× leg takes about twice as long as a 1× leg. The editor shows the resulting time next to each selector. Very short legs display a frame count. Every leg gets at least one frame.

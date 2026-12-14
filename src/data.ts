@@ -1,6 +1,6 @@
 export const modes = ['Flight', 'Train', 'Drive', 'Hike', 'Ferry', 'Bus', 'Bike'] as const
 export type Mode = (typeof modes)[number]
-export type Place = [string, string, number, number, string?, string?, string?]
+export type Place = [string, string, number, number, string?, string?, string?, 'gps'?]
 export const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4, 5] as const
 export type Speed = (typeof speeds)[number]
 export type Stop = { place: Place; date: string; mode: Mode; speed?: Speed }
@@ -78,6 +78,9 @@ let rows: { p: Place; n: string; detail: string }[] = []
 // The population-based index omits small villages, stations and trail landmarks.
 // Use representative points for areas and long trail sections.
 const regionalPlaces: Place[] = [
+  ['16th St. Mission', 'US', 37.765062, -122.419694, 'CA'],
+  ['Oaks Card Club Emeryville', 'US', 37.83195, -122.28046, 'CA'],
+  ['Uber HQ Mission Bay', 'US', 37.77004, -122.38879, 'CA'],
   ['Alishan', 'TW', 23.51, 120.8044],
   ['Aridagawa', 'JP', 34.057, 135.216],
   ['Chautauqua', 'US', 42.2095, -79.4668, 'NY'],
@@ -102,6 +105,9 @@ const regionalPlaces: Place[] = [
   ['Yunomine Onsen', 'JP', 33.8288, 135.7578],
 ]
 const aliases: Record<string, string> = {
+  '16th street mission': '16th st mission',
+  '16th st/mission': '16th st mission',
+  'oaks card club': 'oaks card club emeryville',
   nyc: 'new york',
   'new york city': 'new york',
   'washington dc': 'washington',
@@ -131,12 +137,41 @@ export async function loadPlaces() {
     return { p, n: norm(p[0]), detail: norm(p[6] || '') }
   })
 }
+// Keep an explicit source tag on country-qualified pins so copying text never
+// turns a precise point into a city lookup. Older custom pins have no country.
+export const isPin = (p: Place) => !p[1] || p[7] === 'gps'
+export const pinName = (p: Place) => [p[0], p[1]].filter(Boolean).join(', ')
+const decimal = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 15 })
+export const coordinates = (p: Place) => decimal.format(p[2]) + ', ' + decimal.format(p[3])
+const pair = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))$/
+export function gpsPlace(name: string, value: string): Place {
+  const match = value.trim().replaceAll('−', '-').match(pair)
+  if (!match) throw Error('Enter latitude, longitude in decimal degrees, e.g. 37.76506, -122.41969.')
+  const lat = Number(match[1]),
+    lon = Number(match[2])
+  if (Math.abs(lat) > 90) throw Error('Latitude must be between −90 and 90. Enter latitude first.')
+  if (Math.abs(lon) > 180) throw Error('Longitude must be between −180 and 180.')
+  const title = name.trim() || 'GPS pin'
+  if (title.length > 100 || /[|@→\r\n]|->/.test(title) || title.endsWith('\\'))
+    throw Error('Use a name of up to 100 characters without itinerary separators.')
+  const suffix = title.match(/^(.+),\s*([a-z]{2})$/i)
+  return suffix
+    ? [suffix[1].trim(), suffix[2].toUpperCase(), lat, lon, '', '', '', 'gps']
+    : [title, '', lat, lon]
+}
+function readPin(raw: string): Place | undefined {
+  const at = raw.lastIndexOf('@')
+  if (at >= 0) return gpsPlace(raw.slice(0, at), raw.slice(at + 1))
+  if (/^[+−\d.-][\d.]*\s*,/.test(raw.trim())) return gpsPlace('', raw)
+}
 export function search(raw: string, exact = false): Place[] {
-  const coords = raw.match(/^(.{1,60}?)\s*@\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/)
-  if (coords)
-    return Math.abs(+coords[2]) <= 90 && Math.abs(+coords[3]) <= 180
-      ? [[coords[1].trim(), '', +coords[2], +coords[3]]]
-      : []
+  try {
+    const pin = readPin(raw)
+    if (pin) return [pin]
+  } catch {
+    // A partially typed coordinate pair is not a place search.
+    return []
+  }
   const [q, ...filters] = norm(raw)
     .split(',')
     .map((x) => x.trim())
@@ -193,7 +228,7 @@ export const prompt = `Turn my travel notes below into an itinerary for Wayfare.
 Use this format on every line:
 YYYY-MM-DD | City, two-letter country code | Travel mode
 
-Use Start for the first line. Each subsequent mode is how I arrived from the previous stop. Choose Flight, Train, Drive, Hike, Ferry, Bus or Bike. If I give a specific airport, use its three-letter IATA code, optionally followed by the country code (for example JFK, US). If a date is unknown, leave that field empty and keep both pipes. Include the return home if specified. Omit accommodation names, street addresses, booking numbers and personal details. For a place outside the city index, use Name @ latitude,longitude with decimal coordinates I provide.
+Use Start for the first line. Each subsequent mode is how I arrived from the previous stop. Choose Flight, Train, Drive, Hike, Ferry, Bus or Bike. If I give a specific airport, use its three-letter IATA code, optionally followed by the country code (for example JFK, US). If a date is unknown, leave that field empty and keep both pipes. Include the return home if specified. Omit accommodation names, street addresses, booking numbers and personal details. For stations, venues and other custom stops, use Name, CC @ latitude, longitude with decimal GPS coordinates I provide. The two-letter country code is optional. For example, | 16th St. Mission, US @ 37.765062, -122.419694 | Train. Ask me for missing coordinates if needed. Never guess coordinates.
 
 If I request a speed for a leg, append a fourth field to the destination line, for example | 2x. Otherwise omit it. Supported speeds are ${speeds.map((s) => s + 'x').join(', ')}.
 
@@ -208,7 +243,9 @@ export const toText = (s: Stop[]) =>
       [
         date,
         p[5] ||
-          (p[1] ? [p[0], p[4], p[1]].filter(Boolean).join(', ') : p[0] + ' @ ' + p[2] + ',' + p[3]),
+          (isPin(p)
+            ? pinName(p) + ' @ ' + coordinates(p)
+            : [p[0], p[4], p[1]].filter(Boolean).join(', ')),
         i ? mode : 'Start',
         ...(i && speed && speed !== 1 ? [speed + 'x'] : []),
       ].join(' | '),
@@ -218,6 +255,7 @@ export function parse(text: string): Stop[] {
   if (text.length > 24000) throw Error('Use fewer than 24,000 characters.')
   const parts = text
     .replace(/^(?:```[^\n]*)$/gm, '')
+    .replace(/&(?:#x0*(?:20|a0)|#0*(?:32|160)|nbsp);/gi, ' ')
     // Pasted Markdown may escape pipes and use backslashes for hard line breaks.
     .replace(/\\+(?=\|)/g, '')
     .replace(/\\+[ \t]*(?=\r?$)/gm, '')
@@ -226,10 +264,11 @@ export function parse(text: string): Stop[] {
     .filter(Boolean)
   if (parts.length < 2 || parts.length > limit)
     throw Error('Enter 2–' + limit + ' stops, one per line or separated by arrows.')
+  const pins = new Map<string, Place>()
   return parts.map((part, i) => {
     const fields = part.split('|').map((f) => f.trim())
     const [date, place, method] = fields.length === 1 ? ['', part, 'Flight'] : fields
-    const fail = (m: string) => {
+    const fail = (m: string): never => {
       throw Error('Stop ' + (i + 1) + ' — ' + m)
     }
     if (![1, 3, 4].includes(fields.length)) fail('Use date | place | mode with an optional speed.')
@@ -247,8 +286,18 @@ export function parse(text: string): Stop[] {
       fail('Use YYYY-MM-DD or leave the date blank.')
     const mode = modes.find((m) => m.toLowerCase() === method?.toLowerCase())
     if (!mode && !(i === 0 && method?.toLowerCase() === 'start')) fail('Use ' + modes.join(', ') + '.')
-    const p = search(place, true)[0]
-    if (!p) fail('Cannot find “' + place + '”. Try a city, IATA code or Name @ lat,lon.')
+    let pin: Place | undefined
+    try {
+      pin = readPin(place)
+    } catch (e) {
+      fail((e as Error).message)
+    }
+    if (pin && place.includes('@')) pins.set(pinName(pin).toLowerCase(), pin)
+    const p = pin ?? search(place, true)[0] ?? pins.get(place.toLowerCase())
+    if (!p)
+      return fail(
+        `Cannot find “${place}”. Try a city, airport code or “${place} @ latitude, longitude”.`,
+      )
     return { place: p, date, mode: mode || 'Flight', speed: speed ?? 1 }
   })
 }
